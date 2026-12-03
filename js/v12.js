@@ -34,7 +34,7 @@
     d.innerHTML=hs.map(h=>`<img src="${esc(heroImage(h))}" alt="" loading="lazy" onerror="this.remove()">`).join('');
     top.insertBefore(d,top.querySelector('.pcIdx'))}
   function navTab(){
-    const nav=document.querySelector('.dpiNav'),tr=document.querySelector('#train');if(!nav||!tr||nav.querySelector('.dpiCoach'))return;
-    const b=document.createElement('button');b.type='button';b.className='dpiCoach';b.textContent='Тренер';b.onclick=()=>tr.scrollIntoView({behavior:'smooth',block:'start'});nav.insertBefore(b,nav.children[2]||null)}
+    const nav=document.querySelector('.dpiNav');if(!nav||!window.dpiOpenTrain||nav.querySelector('.dpiCoach'))return;
+    const b=document.createElement('button');b.type='button';b.className='dpiCoach';b.textContent='Тренер';b.onclick=()=>window.dpiOpenTrain();nav.insertBefore(b,nav.children[2]||null)}
   const prev=window.dpiEnhance;window.dpiEnhance=function(){prev&&prev();for(const f of [heroIcons,errorDetails,navTab]){try{f()}catch(e){console.warn('v12',e)}}};
 })();

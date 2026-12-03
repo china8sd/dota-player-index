@@ -5,6 +5,17 @@ const esc=s=>String(s??'').replace(/[&<>"']/g,m=>({'&':'&amp;','<':'&lt;','>':'&
 const n=(x,d=0)=>Number.isFinite(Number(x))?Number(x):d;
 const avg=(a)=>a.length?a.reduce((x,y)=>x+y,0)/a.length:null;
 const fmt=(x,d=0)=>x==null||!Number.isFinite(x)?'—':x.toFixed(d);
+const DPI_N=35;      // сколько последних игр анализируем
+const DPI_CMP=15;    // окно для сравнения «сейчас / раньше»
+// Индекс 1–10 по винрейту: <50% → 4, 50.5% → 6, 51% → 8, 52%+ → 10 (между точками — линейно)
+function indexFromWr(wr){
+  if(!Number.isFinite(wr))return null;
+  const P=[[50,4],[50.5,6],[51,8],[52,10]];
+  if(wr<=P[0][0])return 4;
+  if(wr>=P[3][0])return 10;
+  for(let i=1;i<P.length;i++){const [x1,y1]=P[i-1],[x2,y2]=P[i];if(wr<=x2)return Math.round(y1+(y2-y1)*(wr-x1)/(x2-x1))}
+  return 10;
+}
 function accountFrom(v){
   const s=String(v||'').trim();
   // Steam profile URL: Steam64 must be handled as BigInt because it exceeds JS safe integer range.
@@ -89,12 +100,12 @@ function perMin(x,mins){return mins>0?x/mins:null}
 function roleInfoFrom(ms){
   // Role Detector v6 — последние 50 игр, позиционная классификация.
   // Здесь нет отдельной системы "сигналов" для пользователя: каждая игра
-  // получает одну из пяти позиций, после чего берётся распределение по 50 играм.
+  // получает одну из пяти позиций, после чего берётся распределение по 35 играм.
   const labels={1:'Керри',2:'Мид',3:'Оффлейн',4:'Софт-саппорт',5:'Хард-саппорт'};
   const keys=[1,2,3,4,5];
   const counts={1:0,2:0,3:0,4:0,5:0};
   const laneCounts={safe:0,mid:0,off:0,jungle:0,unknown:0};
-  const valid=(ms||[]).filter(Boolean).slice(0,50);
+  const valid=(ms||[]).filter(Boolean).slice(0,DPI_N);
   if(!valid.length) return {primary:'Смешанная роль',secondary:'',counts,laneCounts,sorted:[],total:0,confidence:0,confidenceLabel:'нет данных',rawScores:{}};
 
   const clamp=(v,a=0,b=1)=>Math.max(a,Math.min(b,v));
@@ -208,7 +219,7 @@ function confidence(count){
   if(count<1)return ['нет данных',''];
   if(count<5)return ['очень маленькая выборка',''];
   if(count<20)return ['предварительный анализ',''];
-  if(count<50)return ['нормальная выборка',''];
+  if(count<35)return ['нормальная выборка',''];
   return ['уверенный анализ',''];
 }
 function stdev(vals){
@@ -245,7 +256,7 @@ function calc(ms){
   const axes={farm,fight,survival,map,objectives,tempo,consistency};
   const axisValues=Object.values(axes).filter(Number.isFinite);
   // Never turn missing data into a fake zero. If some zones are unavailable, average the zones we actually have.
-  const index=axisValues.length?Math.round(avg(axisValues)*10):null;
+  const index=indexFromWr(wr);
   return {games,w:ms.filter(x=>win(x)).length,wr,gpm,xpm,deaths,kills,assists,kda:ka,lhmin,hdm,tdm,tf,axes,index,
     valid:{gpm:countValid(ms,'gold_per_min'),xpm:countValid(ms,'xp_per_min'),hero:countValid(ms,'hero_damage'),tower:countValid(ms,'tower_damage'),lh:countValid(ms,'last_hits')}};
 }
@@ -284,7 +295,7 @@ function mainProblem(c){
   const entries=whyIndex(c);
   const low=entries[entries.length-1];
   if(low[0]==='Объекты')return ['Конвертация преимущества',`Tower Damage/min ${fmt(c.tdm,0)}. После выигранных действий стоит чаще переводить давление в башни и другие цели.`];
-  if(low[0]==='Выживаемость')return ['Выживаемость',`${fmt(c.deaths,1)} смертей за игру. Смерти сильнее всего уменьшают твой индекс в текущей выборке.`];
+  if(low[0]==='Выживаемость')return ['Выживаемость',`${fmt(c.deaths,1)} смертей за игру. Смерти сильнее всего тормозят твою игру в текущей выборке.`];
   if(low[0]==='Карта')return ['Экономика карты',`LH/min ${fmt(c.lhmin,1)} и XPM ${fmt(c.xpm,0)}. Есть пространство для более стабильного получения ресурсов.`];
   return [low[0],`Текущий показатель ${Math.round(low[1]??0)}/100 — это самая слабая зона среди семи осей.`];
 }
@@ -354,7 +365,7 @@ function experimentMissions(c,ms){
   if(c.axes.objectives<50) pool.push({title:'Закрывать карту объектами',stat:`Объекты ${Math.round(c.axes.objectives)}/100 · Tower Damage/min ${fmt(c.tdm,0)}`,goal:`Ориентир: поднять Tower Damage/min на 10–15%`,advice:'После каждого выигранного teamfight задавай один вопрос: какой объект мы забираем прямо сейчас?' });
   if(c.axes.tempo<50) pool.push({title:'Всегда иметь следующее действие',stat:`Темп ${Math.round(c.axes.tempo)}/100 · K+A ${fmt(c.kda,1)}`,goal:'Ориентир: меньше пустых минут между действиями',advice:'После каждого крупного события заранее выбирай одно из четырёх: фарм, smoke, tower или Roshan.'});
   const fallback=[
-    {title:'Закрепить сильную сторону',stat:`Твой Player Index ${fmt(c.index,0)}/1000`,goal:'Не просесть по ключевым метрикам за 10 игр',advice:'Не меняй стиль полностью. Сохрани то, что уже работает, и убери один повторяющийся провал.'},
+    {title:'Закрепить сильную сторону',stat:`Твой Player Index ${fmt(c.index,0)}/10`,goal:'Не просесть по ключевым метрикам за 10 игр',advice:'Не меняй стиль полностью. Сохрани то, что уже работает, и убери один повторяющийся провал.'},
     {title:'Проверять следующий шаг после преимущества',stat:`WR последних ${c.games} игр ${fmt(c.wr,1)}%`,goal:'После выигранной ситуации чаще получать следующий объект или ресурс',advice:'После каждой победной драки мысленно назови следующий конкретный объект, прежде чем возвращаться фармить.'},
     {title:'Собрать новую базу',stat:`Сейчас: GPM ${fmt(c.gpm,0)} · XPM ${fmt(c.xpm,0)} · deaths ${fmt(c.deaths,1)}`,goal:'10 игр без резкого провала по одной из трёх метрик',advice:'После десятой игры сравним новые цифры с этой базой, а не с ощущениями.'}
   ];
@@ -454,7 +465,7 @@ function stageSignal(ms){
 
 
 function formSummary(ms){
-  const games=ms.slice(0,20);
+  const games=ms.slice(0,DPI_N);
   const wins=games.filter(win).length;
   const total=games.length;
   const recent5=games.slice(0,5);
@@ -478,21 +489,27 @@ function formSummary(ms){
   return {wins,total,wr:total?wins/total*100:null,recent5Wins,recent5Total:recent5.length,prev5Wins,prev5Total:prev5.length,state,stateClass,text};
 }
 
+// 10 лучших героев за всё время (ranked, данные OpenDota /players/{id}/heroes): по винрейту, с отсевом редких героев
+function topAllTimeHeroes(){
+  const rows=window.__dpiAllRows||[],info=window.__dpiHeroInfo||new Map();
+  if(!rows.length)return '';
+  let min=10;for(const t of [10,5,3,1]){min=t;if(rows.filter(r=>r.games>=t).length>=10)break}
+  const top=rows.filter(r=>r.games>=min).map(r=>({...r,wr:r.wins/r.games*100})).sort((a,b)=>b.wr-a.wr||b.games-a.games).slice(0,10);
+  if(!top.length)return '';
+  return `<div class="allHeroes"><div class="allStatsLbl">10 ЛУЧШИХ ГЕРОЕВ ЗА ВСЁ ВРЕМЯ · RANKED <small>от ${min} игр на герое</small></div><div class="allHeroGrid">${top.map(r=>{const h=info.get(r.id)||{};const img=heroImage(h);const name=h.localized_name||('Hero '+r.id);return `<div class="allHero" title="${esc(name)} · ${r.games} игр"><div class="allHeroImg">${img?`<img src="${esc(img)}" alt="${esc(name)}" loading="lazy" onerror="this.style.visibility='hidden'">`:''}</div><b class="${r.wr>=50?'good':'bad'}">${fmt(r.wr,0)}%</b><span>${esc(name)} · ${r.games}</span></div>`}).join('')}</div></div>`;
+}
 function renderFormChart(ms){
-  const src=ms.slice(0,20).reverse();
-  const vals=src.map((_,i)=>{
-    const z=calc(src.slice(0,i+1));
-    return Number.isFinite(z.index)?z.index:null;
-  });
+  const src=ms.slice(0,DPI_N).reverse();
+  let w=0;
+  const vals=src.map((m,i)=>{if(win(m))w++;return i>=4?w/(i+1)*100:null});
   const valid=vals.filter(Number.isFinite);
   if(!valid.length) return '<div class="g5-empty">Недостаточно данных для графика формы.</div>';
-  const min=Math.max(0,Math.min(...valid)-10), max=Math.min(1000,Math.max(...valid)+10), span=Math.max(1,max-min);
+  const min=Math.max(0,Math.min(...valid)-5), max=Math.min(100,Math.max(...valid)+5), span=Math.max(1,max-min);
   const pts=vals.map((v,i)=>{if(!Number.isFinite(v))return null;const x=18+(i/Math.max(1,vals.length-1))*364;const y=112-((v-min)/span)*88;return [x,y,v]}).filter(Boolean);
   const poly=pts.map(x=>x[0].toFixed(1)+','+x[1].toFixed(1)).join(' ');
-  const circles=pts.map(x=>`<circle cx="${x[0].toFixed(1)}" cy="${x[1].toFixed(1)}" r="2.7" class="g5dot"><title>Player Index ${Math.round(x[2])}</title></circle>`).join('');
-  return `<div class="g5chartWrap"><svg class="g5chart" viewBox="0 0 400 132" role="img" aria-label="Динамика Player Index за последние 20 игр"><line x1="18" y1="24" x2="382" y2="24" class="g5grid"></line><line x1="18" y1="68" x2="382" y2="68" class="g5grid"></line><line x1="18" y1="112" x2="382" y2="112" class="g5grid"></line><polyline points="${poly}" class="g5line"></polyline>${circles}</svg><div class="g5chartLabels"><span>20 игр назад</span><span>сейчас</span></div></div>`;
+  const circles=pts.map(x=>`<circle cx="${x[0].toFixed(1)}" cy="${x[1].toFixed(1)}" r="2.7" class="g5dot"><title>Винрейт ${Math.round(x[2])}%</title></circle>`).join('');
+  return `<div class="g5chartWrap"><svg class="g5chart" viewBox="0 0 400 132" role="img" aria-label="Динамика винрейта за последние ${src.length} игр"><line x1="18" y1="24" x2="382" y2="24" class="g5grid"></line><line x1="18" y1="68" x2="382" y2="68" class="g5grid"></line><line x1="18" y1="112" x2="382" y2="112" class="g5grid"></line><polyline points="${poly}" class="g5line"></polyline>${circles}</svg><div class="g5chartLabels"><span>${src.length} игр назад</span><span>винрейт нарастающим итогом</span><span>сейчас</span></div></div>`;
 }
-
 function renderForm(ms){
   const f=formSummary(ms);
   const wr=Number.isFinite(f.wr)?fmt(f.wr,0):'—';
@@ -505,22 +522,17 @@ function renderForm(ms){
     </div>
     <div class="g5formWinrate"><b>${wr}%</b><span>WINRATE</span></div>
   </div>
-  <div class="g5formTimeline">
-    <div class="g5formTimelineHead"><span>РЕЗУЛЬТАТЫ ПО ИГРАМ</span><span>от старых → к последним</span></div>
-    <div class="g5formDots">${ms.slice(0,20).reverse().map((m,i)=>`<button class="g5formDot ${win(m)?'win':'loss'}" title="${win(m)?'Победа':'Поражение'} · игра ${20-i}" aria-label="${win(m)?'Победа':'Поражение'} · игра ${20-i}"></button>`).join('')}</div>
-    <div class="g5formLegend"><span><i class="win"></i> Победа</span><span><i class="loss"></i> Поражение</span></div>
-  </div>
   <div class="g5formWindows">
     <div><span>ПОСЛЕДНИЕ 5</span><b>${f.recent5Wins} / ${f.recent5Total}</b></div>
     <div><span>ПОСЛЕДНИЕ 10</span><b>${ms.slice(0,10).filter(win).length} / ${Math.min(10,ms.length)}</b></div>
-    <div><span>ПОСЛЕДНИЕ 20</span><b>${trend}</b></div>
+    <div><span>ПОСЛЕДНИЕ ${f.total}</span><b>${trend}</b></div>
   </div>
   ${renderFormChart(ms)}
   <div class="g5formHint">Форма показывает текущую динамику результатов. Это не прогноз следующей игры.</div>`;
 }
 
 function renderProgressCards(rc,pc){
-  const items=[['Player Index',rc.index,pc.index,0],['GPM',rc.gpm,pc.gpm,0],['Hero Damage/min',rc.hdm,pc.hdm,0],['Tower Damage/min',rc.tdm,pc.tdm,0],['Deaths',rc.deaths,pc.deaths,1]];
+  const items=[['Винрейт %',rc.wr,pc.wr,1],['GPM',rc.gpm,pc.gpm,0],['Hero Damage/min',rc.hdm,pc.hdm,0],['Tower Damage/min',rc.tdm,pc.tdm,0],['Deaths',rc.deaths,pc.deaths,1]];
   return items.map(([name,a,b,dec])=>{
     if(!Number.isFinite(a)||!Number.isFinite(b)) return `<div class="g5progressItem"><span>${name}</span><b>—</b><small>нет данных</small></div>`;
     const d=a-b, good=name==='Deaths'?d<0:d>0, pct=Math.abs(b)>0?(Math.abs(d)/Math.abs(b))*100:0;
@@ -555,10 +567,10 @@ function analyticsUpgrade(c,ms,rc,pc,role,lossProb){
   else if(weak[0]==='farm') levelText=`GPM ${fmt(c.gpm,0)} и LH/min ${fmt(c.lhmin,1)}. Следующий уровень — удерживать экономический темп даже после неудачных перемещений.`;
   else if(weak[0]==='fight') levelText=`Hero Damage/min ${fmt(c.hdm,0)} и K+A ${fmt(c.kda,1)}. Следующий уровень — выбирать меньше драк, но с большей ценностью для команды.`;
   else if(weak[0]==='tempo') levelText=`K+A ${fmt(c.kda,1)} и teamfight ${fmt(c.tf*100,0)}%. Следующий уровень — быстрее соединять ресурсы с действиями на карте.`;
-  let changeText='Пока нет достаточно устойчивого изменения между двумя двадцатками.';
+  let changeText='Пока нет достаточно устойчивого изменения между двумя окнами по ${DPI_CMP} игр.';
   if(bestChange&&badChange) changeText=`Сильнее всего выросла зона ${axisNames[bestChange[0]]||bestChange[0]} (${bestChange[1]>=0?'+':''}${fmt(bestChange[1],1)}%), а просела ${axisNames[badChange[0]]||badChange[0]} (${fmt(badChange[1],1)}%).`;
-  else if(bestChange) changeText=`Самое заметное улучшение — ${axisNames[bestChange[0]]||bestChange[0]}: ${bestChange[1]>=0?'+':''}${fmt(bestChange[1],1)}% к предыдущим 20 играм.`;
-  else if(badChange) changeText=`Самое заметное ухудшение — ${axisNames[badChange[0]]||badChange[0]}: ${fmt(badChange[1],1)}% к предыдущим 20 играм.`;
+  else if(bestChange) changeText=`Самое заметное улучшение — ${axisNames[bestChange[0]]||bestChange[0]}: ${bestChange[1]>=0?'+':''}${fmt(bestChange[1],1)}% к предыдущим ${DPI_CMP} играм.`;
+  else if(badChange) changeText=`Самое заметное ухудшение — ${axisNames[badChange[0]]||badChange[0]}: ${fmt(badChange[1],1)}% к предыдущим ${DPI_CMP} играм.`;
   let summary='Твои цифры показывают смешанный профиль: одну главную причину поражений сейчас назначать нельзя.';
   if(lossProb?.state==='Один сильный сигнал') summary=`Есть один выраженный сигнал: ${lossProb.title.replace(/ — .*/,'')}. Именно его логичнее всего проверить в следующих играх.`;
   else if(lossProb?.state==='Несколько заметных сигналов') summary='Поражения отличаются сразу по нескольким зонам. Лучше проверить их связку, чем пытаться исправить одну цифру в отрыве от игры.';
@@ -570,20 +582,33 @@ function render(ms,p,heroes){
   const c=calc(ms), role=roleFrom(ms), roleInfo=roleInfoFrom(ms), d=dna(c,role), conf=confidence(c.games), prob=mainProblem(c), lossProb=lossProblemCard(ms), stageInfo=stageSignal(ms);
   const profile=p?.profile||p||{};
   const rank=rankLabel(p?.rank_tier);
-  const recent=ms.slice(0,20), prev=ms.slice(20,40);
+  const recent=ms.slice(0,DPI_CMP), prev=ms.slice(DPI_CMP,DPI_CMP*2);
   const rc=calc(recent), pc=calc(prev);
   const upgrade=analyticsUpgrade(c,ms,rc,pc,role,lossProb);
-  const idxDelta=(Number.isFinite(rc.index)&&Number.isFinite(pc.index))?rc.index-pc.index:null;
-  const trendText=Number.isFinite(idxDelta)?`${idxDelta>=0?'↑':'↓'} ${Math.abs(idxDelta)} к прошлым 20 играм`:'новая база';
+  const idxDelta=(Number.isFinite(rc.wr)&&Number.isFinite(pc.wr))?Math.round((rc.wr-pc.wr)*10)/10:null;
+  const trendText=Number.isFinite(idxDelta)?`${idxDelta>=0?'↑':'↓'} ${Math.abs(idxDelta)}% WR к прошлым ${DPI_CMP} играм`:'новая база';
   const strongest=whyIndex(c)[0];
   const weak=whyIndex(c).at(-1);
-  const heroPool=heroes.filter(h=>Number(h.games)>=2);
-  const bestPool=heroPool.filter(h=>Number(h.winrate)>=50);
-  const worstPool=heroPool.filter(h=>Number(h.winrate)<50);
-  const heroSort=(a,b)=>Number(b.games)-Number(a.games)||Number(b.winrate||0)-Number(a.winrate||0);
-  const worstSort=(a,b)=>Number(b.games)-Number(a.games)||Number(a.winrate||0)-Number(b.winrate||0);
-  const bestHeroes=bestPool.slice().sort(heroSort).slice(0,5);
-  const worstHeroes=worstPool.slice().sort(worstSort).slice(0,5);
+  const heroPool=heroes.filter(h=>Number(h.games)>=2).map(h=>({...h,wins:h.wins??Math.round(h.games*h.winrate/100)})).map(h=>({...h,net:h.wins-(h.games-h.wins)}));
+  const sigHeroes=heroPool.slice().sort((a,b)=>b.games-a.games||b.winrate-a.winrate).slice(0,5);
+  const noRepeat=!sigHeroes.length&&ms.length>=10;
+  const heroInfo=window.__dpiHeroInfo||new Map();
+  const wins35=ms.filter(win).length, loss35=ms.length-wins35;
+  const idxScore=Number.isFinite(c.index)?c.index:null;
+  const sigPill=h=>`<div class="v4heroPill sigHero" title="${esc(h.name)}">${heroImage(h)?`<img src="${esc(heroImage(h))}" alt="">`:'<i></i>'}<b>${esc(h.name)}</b><span>${h.games} игр · ${fmt(h.winrate,0)}% WR</span></div>`;
+  // «В мете на твоей роли»: винрейт героев в рейтинге игрока (его ранг ± соседние), роль героя — по таблице roles.js
+  const metaHeroes=(()=>{try{
+    const hs=window.__dpiHeroStats,rk=roleKeyFrom(ms);
+    if(!rk||!Array.isArray(hs)||!window.dpiHeroPrior)return [];
+    const rt=Number(p?.rank_tier),b=Number.isFinite(rt)&&rt>=10?Math.min(8,Math.floor(rt/10)):4;
+    const bs=[b-1,b,b+1].filter(x=>x>=1&&x<=8);
+    const rows=hs.map(h=>{const pr=window.dpiHeroPrior(h.id);if(!pr||!pr.includes(rk))return null;let pick=0,w=0;bs.forEach(k=>{pick+=Number(h[k+'_pick'])||0;w+=Number(h[k+'_win'])||0});return pick>0?{h,pick,wr:w/pick*100}:null}).filter(Boolean);
+    if(rows.length<5)return [];
+    const pk=rows.map(r=>r.pick).sort((x,y)=>x-y),med=pk[pk.length>>1];
+    return rows.filter(r=>r.pick>=med*0.5).sort((x,y)=>y.wr-x.wr).slice(0,5);
+  }catch(e){return []}})();
+  const lowForm=idxScore!=null&&idxScore<5;
+  const heroStrip=ms.slice(0,DPI_N).map(m=>{const hi=heroInfo.get(Number(m.hero_id));const img=hi?heroImage(hi):'';const ok=win(m);return `<span class="tsH ${ok?'win':'loss'}" title="${esc(hi?.localized_name||'Герой')} · ${ok?'победа':'поражение'}">${img?`<img src="${esc(img)}" alt="" loading="lazy" onerror="this.style.visibility='hidden'">`:''}</span>`}).join('');
   const stageRows=[[0,10],[10,20],[20,30],[30,null]].map(r=>{const z=stage(ms,r[0],r[1]);return {label:`${r[0]}–${r[1]??'+'} мин`,z}});
   const lossReason=(()=>{
     const wa=ms.filter(win),la=ms.filter(x=>!win(x));
@@ -604,72 +629,45 @@ function render(ms,p,heroes){
   window.__dpiMatches=ms;
   window.__dpiHeroes=heroes;
   $('#app').innerHTML=`
-  <div class="v4hero">
-    <section class="card v4profile">
-      <div class="v4headline">
+  <div class="topSquares" id="topSum">
+    <section class="card sqCard sqProfile">
+      <div class="sqWho">
         <img class="avatar" src="${esc(profile.avatarfull||profile.avatarmedium||profile.avatar||'')}" onerror="this.style.visibility='hidden'">
-        <div><div class="rankIdentity">${rankAsset(p?.rank_tier)?`<img class="rankIcon" src="${rankAsset(p?.rank_tier)}" alt="${esc(rank)}">`:''}<div class="rankText"><div class="v4name">${esc(profile.personaname||profile.name||'Игрок Dota')}</div><div class="rank">${esc(rank)}</div></div></div>${roleBreakdownHtml(ms)}<div class="recent50Box"><div class="recent50Head"><span class="label">ПОСЛЕДНИЕ МАТЧИ</span><span class="value">${c.games} игр · ${fmt(c.wr,1)}% WR</span></div><div class="recent50Track"><div class="recent50Fill ${Number(c.wr)>=50?'good':'bad'}" style="width:${Math.max(0,Math.min(100,Number(c.wr)||0))}%"></div></div><div class="recent50Scale"><span>0%</span><span>50%</span><span>100%</span></div></div></div>
+        <div class="sqWhoText">
+          <div class="tsName">${esc(profile.personaname||profile.name||'Игрок Dota')}</div>
+          <div class="tsMeta">${rankAsset(p?.rank_tier)?`<img class="rankIcon" src="${rankAsset(p?.rank_tier)}" alt="${esc(rank)}">`:''}<span>${esc(rank)}</span><span class="tsDot">·</span><span>${esc(role)}</span></div>
+        </div>
+        <div class="sqCompare"><img src="assets/compare-player.webp" alt="Сравнить с игроком" role="button" tabindex="0" onclick="openCompare()" onkeydown="if(event.key==='Enter'||event.key===' ')openCompare()"><small>Сравни свой индекс, винрейт и метрики с другим игроком — нужен его Steam ID или ссылка на профиль.</small></div>
       </div>
+      <div class="sqLabel">СИГНАТУРНЫЕ ГЕРОИ · ${ms.length} ИГР</div>
+      ${sigHeroes.length?`<div class="sigList">${sigHeroes.map(sigPill).join('')}</div>`:noRepeat?`<div class="sqAdvice"><b>Герои почти не повторяются.</b> За ${ms.length} игр нет ни одного героя, которого ты сыграл бы хотя бы дважды. Попробуй абузить мету: выбери 2–3 самых сильных героя текущего патча и играй их подряд. Так растут и винрейт, и понимание героя.</div>`:'<div class="sqAdvice">Пока мало игр, чтобы выделить сигнатурных героев.</div>'}
+      ${metaHeroes.length?`<div class="sqMeta"><div class="sqLabel">СЕЙЧАС В МЕТЕ НА ТВОЕЙ РОЛИ · ${esc(role)}</div><div class="metaRow">${metaHeroes.map(r=>`<div class="metaHero" title="${esc(r.h.localized_name)} · ${r.pick} игр в выборке">${heroImage(r.h)?`<img src="${esc(heroImage(r.h))}" alt="${esc(r.h.localized_name)}" loading="lazy" onerror="this.style.visibility='hidden'">`:'<i></i>'}<b>${fmt(r.wr,1)}%</b><span>${esc(r.h.localized_name)}</span></div>`).join('')}</div><div class="sqNote">Винрейт по OpenDota в твоём рейтинге, роль героя по таблице.</div></div>`:''}
+    </section>
+    <section class="card sqCard sqIndex${lowForm?' low':''}">
+      <div class="sqLabel">PLAYER INDEX</div>
+      <div class="sqScoreRow">
+        <div class="indexRing" aria-label="Player Index ${idxScore!=null?idxScore:'нет данных'} из 10"><div class="indexRingInner"><div class="index">${idxScore!=null?idxScore:'—'}</div><span>/ 10</span></div></div>
+        <div class="tsWr"><div class="sqWrHead"><b class="${Number(c.wr)>=50?'good':'bad'}">${fmt(c.wr,1)}%</b><span class="wrWord">винрейт</span><button type="button" class="sqLose" onclick="openWhyLose()">Почему я проигрываю?</button></div><div class="sqWL"><u>${wins35}</u> побед · <s>${loss35}</s> поражений</div><em class="trend">${esc(trendText)}</em></div>
+        <div class="sqStats">${[['icon-gpm.png',fmt(c.gpm,0),'GPM'],['icon-xpm.png',fmt(c.xpm,0),'XPM'],['icon-lh.png',fmt(c.lhmin,1),'LH/min'],['icon-tower.png',fmt(c.tdm,0),'Tower/min'],['icon-hero.png',fmt(c.hdm,0),'Hero DMG'],[null,fmt(c.kda,1),'K+A']].map(([ic,v,l])=>`<div class="sqStat" title="${l}">${ic?`<img src="assets/${ic}" alt="">`:'<em>⚔</em>'}<b>${v}</b><span>${l}</span></div>`).join('')}</div>
+      </div>
+      ${lowForm?'<div class="sqWarn">Винрейт ниже среднего игрока — требуется набор формы.</div>':''}
+      <div class="sqLabel">ПОСЛЕДНИЕ ${ms.length} ИГР <small>новые → старые</small></div>
+      <div class="tsHeroes">${heroStrip}</div>
+      <div class="sqActions"><button class="btn" onclick="openWhy()">Почему такой индекс?</button><button class="btn secondary" onclick="openRecent50Summary()">Сводка за ${ms.length} игр</button><button class="btn secondary" onclick="openRoleWhy()">Почему эта роль?</button><button class="btn secondary" onclick="document.getElementById('mission').scrollIntoView({behavior:'smooth'})">План на 10 игр</button><button class="btn secondary" onclick="document.getElementById('improvement').scrollIntoView({behavior:'smooth',block:'start'})">Ты стал лучше?</button></div>
+    </section>
+  </div>
+
+  <div class="v4hero v4heroLow">
+    <section class="card v4profile">
       <div class="v4main"><h2>ТВОЙ СТИЛЬ</h2><div class="v4dna" onclick="openStyleInfo()" title="Нажми, чтобы узнать значение стиля">${esc(d[0])}</div><div class="styleHint">Нажми на стиль — покажем, что он означает</div><p class="sub">${esc(d[1])}</p>
         <div class="v4summary"><b>${esc(prob[0])}.</b> ${esc(prob[1])}</div>
-        <div class="v4actions"><button class="btn" onclick="openWhy()">Почему такой Index?</button><button class="btn secondary" onclick="openRecent50Summary()">Сводка за последние 50 игр</button><button class="btn secondary" onclick="openWhyLose()">Почему я проигрываю?</button><button class="btn secondary" onclick="openRoleWhy()">Почему эта роль?</button><button class="btn secondary" onclick="document.getElementById('mission').scrollIntoView({behavior:'smooth'})">План на 10 игр</button></div>
-        <div class="v4heroGroups">
-          <div class="v4heroGroup"><div class="v4heroGroupTitle">ЛУЧШИЕ ГЕРОИ · МНОГО ИГР</div><div class="v4heroPool">${bestHeroes.map(h=>`<div class="v4heroPill">${heroImage(h)?`<img src="${esc(heroImage(h))}" alt="${esc(h.name)}">`:''}<div><b>${esc(h.name)}</b><span>${h.games} игр · ${fmt(h.winrate,1)}% WR${h.games<5?' · малая выборка':''}</span></div></div>`).join('')||'<span class="sub">Пока мало данных.</span>'}</div></div>
-          <div class="v4heroGroup"><div class="v4heroGroupTitle bad">ХУДШИЕ ГЕРОИ · &lt;50% WR · МНОГО ИГР</div><div class="v4heroPool">${worstHeroes.map(h=>`<div class="v4heroPill bad">${heroImage(h)?`<img src="${esc(heroImage(h))}" alt="${esc(h.name)}">`:''}<div><b>${esc(h.name)}</b><span>${h.games} игр · ${fmt(h.winrate,1)}% WR${h.games<5?' · малая выборка':''}</span></div></div>`).join('')||'<span class="sub">Нет героев ниже 50% WR при доступной выборке.</span>'}</div></div>
-        </div>
-        <button class="btn secondary v4styleButton" onclick="document.getElementById('improvement').scrollIntoView({behavior:'smooth',block:'start'})">Ты стал лучше?</button>
+        <div id="allSlot">${allSlotHtml()}</div>
+        ${roleBreakdownHtml(ms)}
       </div>
-    </section>
-    <section class="card v4index">
-      ${bestHeroes[0]?`<div class="v4bestHeroTop">${heroImage(bestHeroes[0])?`<img src="${esc(heroImage(bestHeroes[0]))}" alt="${esc(bestHeroes[0].name)}">`:''}<div><div class="heroTopTitle">ТВОЙ ЛУЧШИЙ ГЕРОЙ ПО ИСТОРИИ RANKED</div><b>${esc(bestHeroes[0].name)}</b><span>${bestHeroes[0].games} игр · ${fmt(bestHeroes[0].winrate,1)}% WR</span></div></div>`:''}
-      <div class="eyebrow">PLAYER INDEX</div>${(()=>{const score=Number.isFinite(c.index)?Math.max(0,Math.min(1000,c.index)):null;const pct=score!=null?Math.round(score/10):0;return `<div class="indexRing" style="--index-pct:${pct}%" aria-label="Player Index ${score!=null?score:'нет данных'} из 1000"><div class="indexRingInner"><div class="index">${score!=null?score:'—'}</div><span>/ 1000</span></div></div>`})()}<div class="trend">${esc(trendText)}</div><div class="sub">реальные показатели OpenDota</div>
-      <div class="v4triangle">${renderIndexTriangle(c)}</div>
-      <div class="v4indexStats v4indexStats6">
-        <div class="v4indexStat"><div class="metricRoundIcon"><img class="metricIconImg" src="assets/icon-gpm.png" alt=""></div><b>${fmt(c.gpm,0)}</b><span>GPM · золото/мин</span></div>
-        <div class="v4indexStat"><div class="metricRoundIcon"><img class="metricIconImg" src="assets/icon-xpm.png" alt=""></div><b>${fmt(c.xpm,0)}</b><span>XPM · опыт/мин</span></div>
-        <div class="v4indexStat"><div class="metricRoundIcon"><img class="metricIconImg" src="assets/icon-lh.png" alt=""></div><b>${fmt(c.lhmin,1)}</b><span>Last Hits / min</span></div>
-        <div class="v4indexStat"><div class="metricRoundIcon"><img class="metricIconImg" src="assets/icon-tower.png" alt=""></div><b>${fmt(c.tdm,0)}</b><span>Tower Damage / min</span></div>
-        <div class="v4indexStat"><div class="metricRoundIcon"><img class="metricIconImg" src="assets/icon-hero.png" alt=""></div><b>${fmt(c.hdm,0)}</b><span>Hero Damage / min</span></div>
-        <div class="v4indexStat"><div class="metricRoundIcon"><div class="metricEmoji">⚔</div></div><b>${fmt(c.kda,1)}</b><span>K+A · убийства + ассисты</span></div>
-      </div>
-      <div class="v4progress"><div class="v4progressHead"><span>ДИНАМИКА ЗА ПОСЛЕДНИЕ 20 ИГР</span><b>${Number.isFinite(idxDelta)?(idxDelta>=0?'+':'')+idxDelta:'—'}</b></div><div class="v4miniTrack"><i style="width:${Math.max(3,Math.min(100,(rc.index||50)/10))}%"></i></div></div><img class="v4compareImageBtn" src="assets/compare-player.webp" alt="Сравнить с игроком" role="button" tabindex="0" onclick="openCompare()" onkeydown="if(event.key==='Enter'||event.key===' ')openCompare()">
     </section>
   </div>
 
-  <section class="g5overview">
-    <div class="g5overviewHead"><div><div class="g5kicker">PLAYER OVERVIEW</div><h2>ТВОЯ ИГРА — В ОДНОМ ЭКРАНЕ</h2><p>Сначала главное: форма, стиль и то, что изменилось.</p></div><div class="g5badge">${c.games} игр · ${fmt(c.wr,1)}% WR</div></div>
-    <div class="g5overviewGrid">
-      <section class="card g5panel g5form"><div class="g5panelHead"><div><span>ФОРМА</span><b>Последние 20 игр</b></div><strong>${Number.isFinite(idxDelta)?(idxDelta>=0?'+':'')+idxDelta:'—'}</strong></div>${renderForm(recent)}</section>
-      <section class="card g5panel"><div class="g5panelHead"><div><span>ИГРОВАЯ ДНК</span><b>${esc(d[0])}</b></div><strong>${esc(role)}</strong></div>${renderDnaVisual(c,role,d)}</section>
-    </div>
-    <section class="card g5panel g5progress"><div class="g5panelHead"><div><span>ПРОГРЕСС</span><b>Сейчас против предыдущих 20</b></div><strong>${Number.isFinite(idxDelta)?(idxDelta>=0?'↑':'↓'):'—'}</strong></div><div class="g5progressGrid">${renderProgressCards(rc,pc)}</div></section>
-  </section>
-
-  <div class="v4insights">
-    <section class="card v4insightCard">
-      <div class="v4insightKicker">ГДЕ ТЕРЯЕТСЯ ИГРА</div>
-      <div class="v4insightTitle">${esc(lossProb.title)}</div>
-      <div class="v4insightState">${esc(lossProb.state||'')}</div>
-      <div class="v4insightText">${esc(lossProb.text)}</div>
-      <div class="v4insightEvidence">${lossProb.evidence.map((x,i)=>{const parts=x.split(' · ');return `<div class="v4evidence"><b>${esc(parts[0])}</b><span>${esc(parts.slice(1).join(' · '))}</span></div>`}).join('')}</div>
-      <div class="v4signalBox"><div class="v4signalHead"><span>СИЛА СИГНАЛА</span><b>${lossProb.strength}%</b></div><div class="v4signalTrack"><i style="width:${lossProb.strength}%"></i></div><div class="v4signalBar">${lossProb.strengthBar} <span>${esc(lossProb.strengthLabel)}</span></div><div class="v4signalRepeat">Повторяемость: <b>${lossProb.repeatability}%</b> поражений с ухудшением относительно побед.</div></div>
-      <div class="v4insightNote">Сигнал строится по разнице побед и поражений за последние ${c.games} игр. Это гипотеза для проверки, а не доказательство единственной причины поражения.</div>
-    </section>
-    <section class="card v4insightCard">
-      <div class="v4insightKicker">ГДЕ НАЧИНАЕТСЯ ПРОБЛЕМА · ПРИБЛИЖЁННО</div>
-      <div class="v4insightTitle">${esc(stageInfo.headline)}</div>
-      <div class="v4insightText">${esc(stageInfo.text)}</div>
-      <div class="v4stageBars">${stageInfo.rows.map(x=>`<div class="v4stageBar"><b>${esc(x.label)}</b><strong>${fmt(x.wr,0)}%</strong><span>${x.games} игр</span></div>`).join('')}</div>
-      <div class="v4stageSignal"><b>Как читать этот блок</b><span>Мы группируем матчи по их длительности. OpenDota не даёт нам здесь точной временной точки внутри каждой игры, поэтому не выдаём это за «ты проигрываешь ровно на 24-й минуте».</span></div>
-    </section>
-  </div>
-
-  <section class="card section"><h2>ТВОЯ ИГРА В ЧЕТЫРЁХ ЦИФРАХ</h2><p>Минимум статистики, максимум контекста.</p>
-    <div class="v4cards">
-      ${[['assets/icon-gpm.png','GPM',c.gpm,pc.gpm,0],['assets/icon-xpm.png','XPM',c.xpm,pc.xpm,0],['assets/icon-lh.png','LH/min',c.lhmin,pc.lhmin,1],['assets/icon-hero.png','Hero DMG/min',c.hdm,pc.hdm,0],['assets/icon-tower.png','Tower DMG/min',c.tdm,pc.tdm,0],['💀','Deaths',c.deaths,pc.deaths,1],['🤝','K+A',c.kda,pc.kda,1]].map(x=>{const d=Number.isFinite(x[2])&&Number.isFinite(x[3])?x[2]-x[3]:null;const good=x[1]==='Deaths'?(d!=null&&d<0):(d!=null&&d>0);const icon=String(x[0]).endsWith('.png')?`<img class="metricSmallIcon" src="${x[0]}" alt="">`:`<span class="metricSmallEmoji">${x[0]}</span>`;return `<div class="v4card">${icon}<div class="label">${x[1]}</div><div class="big">${fmt(x[2],x[4])}</div><div class="small">${x[1]==='Deaths'?'за игру':'реальный средний показатель'}</div>${d!=null?`<div class="delta ${good?'up':'down'}">${good?'↑':'↓'} ${Math.abs(d).toFixed(x[4])}</div>`:''}</div>`}).join('')}
-    </div>
-    <div class="v4proof">Сильнее всего сейчас: <strong>${esc(strongest[0])}</strong>. Слабее всего: <strong>${esc(weak[0])}</strong>.</div>
-  </section>
+  <section class="card section" id="form"><h2>ФОРМА · последние ${DPI_N} игр</h2>${renderForm(ms)}</section>
 
   <section class="card section"><h2>КАК ТЫ ИГРАЕШЬ ПО ХОДУ МАТЧА</h2><p>Мы ищем не просто плохой показатель, а момент, когда начинается потеря результата.</p>
     <div class="v4stages">${stageRows.map(x=>`<div class="v4stage"><b>${x.label}</b><div class="wr">${x.z&&x.z.games?fmt(x.z.wr,0)+'%':'—'}</div><div class="sub">${x.z&&x.z.games?`${x.z.games} игр · GPM ${fmt(x.z.gpm,0)}`:'мало данных'}</div></div>`).join('')}</div>
@@ -694,37 +692,17 @@ function render(ms,p,heroes){
     <div class="v4missions">${experimentMissions(c,ms).map((x,i)=>`<div class="v4mission"><div class="v4num">0${i+1}</div><div><b>${esc(x[0])}</b><div class="missionStat">Сейчас: ${esc(x[1])}</div><div class="missionStat"><span class="targetChip">Цель: ${esc(x[2])}</span></div><div class="missionAdvice">Совет: ${esc(x[3])}</div></div></div>`).join('')}</div>
   </section>
 
-  <section class="card section" id="improvement"><h2>ТЫ СТАЛ ЛУЧШЕ?</h2><p>Последние 20 игр против предыдущих 20.</p>
+  <section class="card section" id="improvement"><h2>ТЫ СТАЛ ЛУЧШЕ?</h2><p>Последние ${DPI_CMP} игр против предыдущих ${DPI_CMP}.</p>
     <table class="compare"><thead><tr><th>Метрика</th><th>Сейчас</th><th>Раньше</th></tr></thead><tbody>
-    ${[['Player Index',rc.index,pc.index,0],['GPM',rc.gpm,pc.gpm,0],['XPM',rc.xpm,pc.xpm,0],['Hero DMG/min',rc.hdm,pc.hdm,0],['Deaths',rc.deaths,pc.deaths,1]].map(x=>`<tr><td>${x[0]}</td><td>${fmt(x[1],x[3])}</td><td>${fmt(x[2],x[3])}</td></tr>`).join('')}</tbody></table>
-  </section>
-
-  <section class="g5upgradeGrid">
-    <section class="card g5upgradeCard">
-      <div class="g5kicker">АНАЛИТИКА 2.0</div>
-      <div class="g5upgradeHead"><div><h2>ТВОЙ СЛЕДУЮЩИЙ УРОВЕНЬ</h2><p>${esc(upgrade.levelText)}</p></div><strong>${upgrade.weakValue}<small>/100</small></strong></div>
-      <div class="g5upgradeBar"><i style="width:${upgrade.weakValue}%"></i></div>
-      <div class="g5upgradeMeta"><span>Зона роста: <b>${esc(upgrade.weakName)}</b></span><span>Сильная зона: <b>${esc(upgrade.strongName)} ${upgrade.strongValue}</b></span></div>
-    </section>
-    <section class="card g5upgradeCard">
-      <div class="g5kicker">ЧТО ИЗМЕНИЛОСЬ</div>
-      <h2>ПОСЛЕДНИЕ 20 ИГР</h2>
-      <p>${esc(upgrade.changeText)}</p>
-      <div class="g5upgradeSummary">${esc(upgrade.summary)}</div>
-    </section>
-  </section>
-
-  <section class="card g5finalPanel">
-    <div><div class="g5kicker">СЛЕДУЮЩИЙ ШАГ</div><h2>НЕ МЕНЯЙ ВСЁ СРАЗУ</h2><p>Фокус следующих 10 игр: <b>${esc(upgrade.weakName)}</b>. После новой выборки сравним результат с этой базой и проверим, исчез ли сигнал.</p></div>
-    <button class="btn" onclick="document.getElementById('mission').scrollIntoView({behavior:'smooth',block:'start'})">Открыть план на 10 игр</button>
+    ${[['Винрейт %',rc.wr,pc.wr,1],['Player Index (из 10)',rc.index,pc.index,0],['GPM',rc.gpm,pc.gpm,0],['XPM',rc.xpm,pc.xpm,0],['Hero DMG/min',rc.hdm,pc.hdm,0],['Deaths',rc.deaths,pc.deaths,1]].map(x=>`<tr><td>${x[0]}</td><td>${fmt(x[1],x[3])}</td><td>${fmt(x[2],x[3])}</td></tr>`).join('')}</tbody></table>
   </section>
 
   <div class="notice" style="text-align:center;padding:10px 0 24px">${esc(conf[0])} · анализ основан на реальных матчах OpenDota · отсутствие данных не считается нулём</div>`;
 }
 
 async function hydrateRecent50(accountId,baseMatches){
-  const target=baseMatches.slice(0,50);
-  const cacheKey='dpi-v417-full50-role-speed-'+accountId;
+  const target=baseMatches.slice(0,DPI_N);
+  const cacheKey='dpi-v430-full35-'+accountId;
   try{
     const cached=JSON.parse(sessionStorage.getItem(cacheKey)||'null');
     if(Array.isArray(cached)&&cached.length) return cached;
@@ -765,14 +743,14 @@ async function hydrateRecent50(accountId,baseMatches){
   try{sessionStorage.setItem(cacheKey,JSON.stringify(out));}catch(e){}
   return out;
 }
-function loadingMarkup(title='Анализирую матчи…',sub='Загружаю реальные данные OpenDota.'){return `<div class="loadingScreen"><div class="loadingPanel"><div class="loadingEyebrow">DOTA PLAYER INDEX</div><div class="loadingTitle">${esc(title)}</div><div class="loadingSub">${esc(sub)}</div><div class="pudgeRunway"><img class="pudgeRunner" src="assets/pudge-walk.gif" alt="Pudge" referrerpolicy="no-referrer" onerror="this.style.display='none'"></div><div class="loadingProgress"><i id="loadProgress"></i></div><div class="loadingStats"><span id="loadStage">Подготовка…</span><b id="loadCount">0 / 50</b></div></div></div>`}
-function updateLoading(i,total,stage='Считаю показатели…'){const bar=document.querySelector('#loadProgress'),count=document.querySelector('#loadCount'),label=document.querySelector('#loadStage');if(bar)bar.style.width=Math.round((i/Math.max(1,total))*100)+'%';if(count)count.textContent=`${i} / ${total}`;if(label)label.textContent=stage}
+function loadingMarkup(title='Анализирую матчи…',sub='Загружаю реальные данные OpenDota.'){return `<div class="loadingScreen"><div class="loadingPanel dpiLoad"><div class="loadGifs" aria-hidden="true"><img src="assets/load-1.gif" alt=""><img src="assets/load-2.gif" alt=""><img src="assets/load-3.gif" alt=""></div><div class="loadingTitle">${esc(title)}</div><div class="loadingSub">${esc(sub)}</div><div class="dpiBar"><i id="loadProgress"></i><span id="loadPct">0%</span></div><div class="loadingStats"><span id="loadStage">Подготовка…</span><b id="loadCount">0 / 35</b></div></div></div>`}
+function updateLoading(i,total,stage='Считаю показатели…'){const pct=Math.round((i/Math.max(1,total))*100),bar=document.querySelector('#loadProgress'),pc=document.querySelector('#loadPct'),count=document.querySelector('#loadCount'),label=document.querySelector('#loadStage');if(bar)bar.style.width=pct+'%';if(pc)pc.textContent=pct+'%';if(count)count.textContent=`${i} / ${total}`;if(label)label.textContent=stage}
 async function loadProfile(id){
-  const [p,ms,heroHistory,hstats]=await Promise.all([
+  window.__dpiAll=null;window.__dpiAllRows=[];
+  const [p,ms,hstats]=await Promise.all([
     get('/players/'+id),
-    get('/players/'+id+'/matches?limit=50&offset=0&lobby_type=7&significant=1'),
-    get('/players/'+id+'/heroes?lobby_type=7&significant=1'),
-    get('/heroStats')
+    get('/players/'+id+'/matches?limit=35&offset=0&lobby_type=7&significant=1'),
+      get('/heroStats')
   ]);
   const base=Array.isArray(ms)?ms.filter(x=>x&&x.match_id):[];
   if(!base.length) throw new Error('OpenDota не вернул ranked-матчи для этого аккаунта');
@@ -780,18 +758,29 @@ async function loadProfile(id){
   window.__dpiHeroStats=Array.isArray(hstats)?hstats:[];
   const heroRoleMap=new Map((Array.isArray(hstats)?hstats:[]).map(h=>[Number(h.id),Array.isArray(h.roles)?h.roles:[]]));
   ms2.forEach(m=>{m.__heroRoles=heroRoleMap.get(Number(m.hero_id))||[];});
-  const heroes=Array.isArray(heroHistory)?heroHistory.map(q=>{
-    const h=hstats.find(x=>String(x.id)===String(q.hero_id));
-    const games=Number(q.games)||0, wins=Number(q.win)||0;
-    return {
-      id:q.hero_id,
-      name:h?.localized_name||('Hero '+q.hero_id),
-      img:h?.img||h?.icon||'',
-      games,
-      winrate:games?wins/games*100:null
-    };
-  }).filter(h=>h.games>0):[];
+  const heroInfo=new Map((Array.isArray(hstats)?hstats:[]).map(h=>[Number(h.id),h]));
+  window.__dpiHeroInfo=heroInfo;
+  const agg={};
+  ms2.forEach(m=>{const hid=Number(m.hero_id);if(!Number.isFinite(hid))return;const a=agg[hid]||(agg[hid]={games:0,wins:0});a.games++;if(win(m))a.wins++});
+  const heroes=Object.entries(agg).map(([hid,a])=>{const h=heroInfo.get(Number(hid));return {id:Number(hid),name:h?.localized_name||('Hero '+hid),img:h?.img||h?.icon||'',games:a.games,wins:a.wins,winrate:a.games?a.wins/a.games*100:null}});
   render(ms2,p,heroes); $('#landing').style.display='none'; try{window.dpiEnhance&&window.dpiEnhance()}catch(e){console.warn(e)}
+  loadAllHeroes(id);
+}
+// все герои за всё время: необязательный запрос, без повторов и не задерживает показ профиля
+async function loadAllHeroes(id){
+  try{
+    const allRows=await get('/players/'+id+'/heroes?lobby_type=7&significant=1',4);
+    const rows=(Array.isArray(allRows)?allRows:[]).filter(r=>Number(r.games)>0);
+    const g=rows.reduce((a,r)=>a+Number(r.games),0),w=rows.reduce((a,r)=>a+(Number(r.win)||0),0);
+    if(!g)return;
+    window.__dpiAll={games:g,wins:w,wr:w/g*100,heroes:rows.length};
+    window.__dpiAllRows=rows.map(r=>({id:Number(r.hero_id),games:Number(r.games),wins:Number(r.win)||0}));
+    const slot=document.querySelector('#allSlot');if(slot)slot.innerHTML=allSlotHtml();
+  }catch(e){console.warn('all heroes',e)}
+}
+function allSlotHtml(){
+  const A=window.__dpiAll;if(!A)return '';
+  return `<div class="allStats"><div class="allStatsLbl">ВСЕ ГЕРОИ · RANKED</div><div class="allStatsRow"><div><b>${A.games.toLocaleString('ru-RU')}</b><span>игр</span></div><div><b class="${A.wr>=50?'good':'bad'}">${fmt(A.wr,1)}%</b><span>винрейт</span></div><div><b>${A.heroes}</b><span>героев сыграно</span></div></div></div>`+topAllTimeHeroes();
 }
 $('#load').onclick=async()=>{
   const id=accountFrom($('#steam').value.trim());
@@ -820,7 +809,7 @@ function recentHeroSummary(ms,heroes){
 }
 function heroLossAnalysis(h){
   const w=h.matches.filter(win), l=h.matches.filter(x=>!win(x));
-  if(!l.length)return {short:'Все игры на этом герое выиграны в этой выборке.',rows:[],advice:'По последним 50 играм нет поражений на этом герое — искать причину здесь пока не из чего.'};
+  if(!l.length)return {short:'Все игры на этом герое выиграны в этой выборке.',rows:[],advice:'По последним 35 играм нет поражений на этом герое — искать причину здесь пока не из чего.'};
   const rows=[
     ['GPM',metric(w,'gold_per_min'),metric(l,'gold_per_min'),0,'больше экономики'],
     ['XPM',metric(w,'xp_per_min'),metric(l,'xp_per_min'),0,'больше опыта'],
@@ -885,7 +874,7 @@ function openWhyLose(){
   const ms=window.__dpiMatches||[], c=window.__dpiCurrent; if(!ms.length||!c)return;
   const a=lossAnalysis(ms), adv=personalizedAdvice(a);
   const table=a.rows.map(r=>{const d=r[1]-r[2],bad=r[0]==='Deaths'?d<0:d>0;const txt=Number.isFinite(d)?`${d>=0?'+':''}${d.toFixed(r[3])} · ${bad?'хуже в LOSS':'лучше в LOSS'}`:'нет данных';return `<tr><td>${esc(r[0])}</td><td>${fmt(r[1],r[3])}${r[0]==='Teamfight'?'%':''}</td><td>${fmt(r[2],r[3])}${r[0]==='Teamfight'?'%':''}</td><td class="${bad?'lossDiffBad':'lossDiffGood'}">${esc(txt)}</td></tr>`}).join('');
-  const advice=a.drivers.slice(0,4).map(r=>{const w=r[1],l=r[2];let target='',text='';if(r[0]==='Deaths'){target=`≤ ${fmt(w+0.3,1)} смертей`;text=`В поражениях ${fmt(l,1)}, в победах ${fmt(w,1)}. Убирай рискованные смерти после получения преимущества.`}else{target=`≈ ${fmt(w,r[3])}`;text=`В победах ${fmt(w,r[3])}, в поражениях ${fmt(l,r[3])}. Цель — подтянуть этот показатель к своей собственной цифре побед.`}return `<div class="lossAdvice"><b>${esc(r[0])} → ${esc(target)}</b><span>${esc(text)}</span></div>`}).join('');
+  const advice=a.drivers.slice(0,4).map(r=>{const w=r[1],l=r[2];let target='',text='';if(r[0]==='Deaths'){target=`≤ ${fmt(w+0.3,1)} смертей`;text=`В поражениях ${fmt(l,1)}, в победах ${fmt(w,1)}. Убирай рискованные смерти после получения преимущества. После каждой смерти спрашивай себя: почему я умер именно в этот момент и что мог сделать лучше?`}else{target=`≈ ${fmt(w,r[3])}`;text=`В победах ${fmt(w,r[3])}, в поражениях ${fmt(l,r[3])}. Цель — подтянуть этот показатель к своей собственной цифре побед.`}return `<div class="lossAdvice"><b>${esc(r[0])} → ${esc(target)}</b><span>${esc(text)}</span></div>`}).join('');
   const stageData=[[0,10],[10,20],[20,30],[30,null]].map(([lo,hi])=>{const all=ms.filter(m=>{const t=n(m.duration)/60;return t>=lo&&(hi==null||t<hi)}),w=all.filter(win);return {label:`${lo}–${hi??'+'} мин`,games:all.length,wr:all.length?w.length/all.length*100:null,gpm:metric(all,'gold_per_min'),deaths:metric(all,'deaths')}});
   const stageHtml=stageData.map(x=>`<div class="lossStage"><b>${x.label}</b><strong>${fmt(x.wr,0)}% WR</strong><span>${x.games} игр · GPM ${fmt(x.gpm,0)} · deaths ${fmt(x.deaths,1)}</span></div>`).join('');
   const lossShare=ms.length?a.losses.length/ms.length*100:null;
@@ -897,7 +886,7 @@ function openWhy(){
   const c=window.__dpiCurrent;
   if(!c){return}
   const entries=whyIndex(c);
-  $('#modalContent').innerHTML='<h2>Почему такой Player Index?</h2><p>Index строится из семи игровых зон. Для каждой зоны используются реальные показатели твоих матчей. Если OpenDota не дал поле, оно не превращается в искусственный ноль.</p>'+entries.map(x=>`<p><b>${esc(x[0])} — ${Number.isFinite(x[1])?Math.round(x[1]):'—'}/100</b><br><span class="sub">${esc(x[2])}</span></p>`).join('')+'<p class="notice">Это внутренний индекс сервиса, а не percentile и не сравнение с другими игроками.</p>';
+  $('#modalContent').innerHTML='<h2>Почему такой Player Index?</h2><p>Индекс (1–10) считается только по винрейту за последние '+(window.__dpiMatches||[]).length+' ranked-игр: ниже 50% — 4, 50.5% — 6, 51% — 8, 52% и выше — 10. Сейчас: '+fmt(c.wr,1)+'% WR → '+c.index+' из 10.</p><p class="sub">Ниже — семь игровых зон. На индекс они не влияют, а показывают, как ты играешь и что можно подтянуть.</p>'+entries.map(x=>`<p><b>${esc(x[0])} — ${Number.isFinite(x[1])?Math.round(x[1]):'—'}/100</b><br><span class="sub">${esc(x[2])}</span></p>`).join('')+'<p class="notice">Это внутренний индекс сервиса, а не percentile и не сравнение с другими игроками. Оценка зон — 0–100 по нормам твоей роли.</p>';
   $('#modal').classList.add('open');
 }
 function openStyleInfo(){
@@ -915,13 +904,13 @@ function openStyleInfo(){
 }
 
 function openRoleList(){
-  const ms=(window.__dpiMatches||[]).slice(0,50), info=roleInfoFrom(ms), labels={1:'Керри',2:'Мид',3:'Оффлейн',4:'Софт-саппорт',5:'Хард-саппорт'};
+  const ms=(window.__dpiMatches||[]).slice(0,DPI_N), info=roleInfoFrom(ms), labels={1:'Керри',2:'Мид',3:'Оффлейн',4:'Софт-саппорт',5:'Хард-саппорт'};
   const rows=info.sorted.map(k=>{const label=labels[k], icon=roleAsset(label); return `<div class="roleExplainRow"><div class="roleExplainLabel">${icon?`<img class="compareRoleIcon" src="assets/${icon}" alt="">`:''}<b>${esc(label)}</b></div><span>${info.counts[k]} игр</span></div>`}).join('');
   $('#modalContent').innerHTML=`<h2>Остальные роли</h2><p class="sub">Основная роль показывается сразу. Здесь — остальные роли и их вклад в определение.</p><div class="roleExplainGrid">${rows}</div><p class="notice">Если две роли близки по количеству игр, мы показываем обе.</p>`;
   $('#modal').classList.add('open');
 }
 function openRoleWhy(){
-  const ms=(window.__dpiMatches||[]).slice(0,50), info=roleInfoFrom(ms), labels={1:'Керри',2:'Мид',3:'Оффлейн',4:'Софт-саппорт',5:'Хард-саппорт'};
+  const ms=(window.__dpiMatches||[]).slice(0,DPI_N), info=roleInfoFrom(ms), labels={1:'Керри',2:'Мид',3:'Оффлейн',4:'Софт-саппорт',5:'Хард-саппорт'};
   const rows=info.sorted.map(k=>`<div class="roleExplainRow"><b>${esc(labels[k])}</b><span>${info.counts[k]} игр</span></div>`).join('');
   $('#modalContent').innerHTML=`<h2>Почему мы определили эту роль?</h2><p class="sub">Роль определяется по последним ${info.total} ranked-играм. Для каждой игры выбирается наиболее вероятная позиция, после чего мы смотрим распределение позиций по всей выборке.</p><div class="roleExplainMain"><b>${esc(info.primary)}${info.secondary?' / '+esc(info.secondary):''}</b><span>уверенность: ${esc(info.confidenceLabel)} · ${Math.round(info.confidence)}%</span></div><div class="roleExplainGrid">${rows}</div><div class="modalSectionTitle">РАСПРЕДЕЛЕНИЕ ПОЗИЦИЙ</div><div class="lossAdviceGrid"><div class="lossAdvice"><b>Последние ${info.total} игр</b><span>Основная роль — та позиция, на которой игрок провёл больше всего матчей в этой выборке.</span></div></div><p class="notice">Если две роли близки, мы показываем обе. Это лучше, чем насильно называть игрока чистым мидером или саппортом.</p>`;
   $('#modal').classList.add('open');
@@ -930,15 +919,15 @@ function openRoleWhy(){
 function openCompare(){
   const current=window.__dpiCurrent, profile=window.__dpiProfile||{};
   const currentName=profile.personaname||profile.name||'Ты';
-  $('#modalContent').innerHTML=`<h2>↔ Сравнить с игроком</h2><p class="sub">Добавь Steam ID или ссылку на профиль. Сравним Player Index, WR, GPM, XPM и основную роль двух игроков.</p><div class="comparePlayerForm"><input id="compareSteam" placeholder="Steam ID или ссылка на профиль Steam"><button class="btn" id="compareGo">Сравнить</button></div><div class="compareHint">Второй профиль анализируется тем же способом: последние 50 ranked-матчей.</div>`;
+  $('#modalContent').innerHTML=`<h2>↔ Сравнить с игроком</h2><p class="sub">Добавь Steam ID или ссылку на профиль. Сравним Player Index, WR, GPM, XPM и основную роль двух игроков.</p><div class="comparePlayerForm"><input id="compareSteam" placeholder="Steam ID или ссылка на профиль Steam"><button class="btn" id="compareGo">Сравнить</button></div><div class="compareHint">Второй профиль анализируется тем же способом: последние 35 ranked-матчей.</div>`;
   $('#modal').classList.add('open');
   $('#compareGo').onclick=()=>runCompare(current?.index,currentName);
   $('#compareSteam').addEventListener('keydown',e=>{if(e.key==='Enter')runCompare(current?.index,currentName)});
   setTimeout(()=>$('#compareSteam')?.focus(),50);
 }
 async function hydrateCompare50(accountId,baseMatches,onProgress){
-  const target=baseMatches.slice(0,50), cacheKey='dpi-v421-compare-role-consistent-'+accountId;
-  try{const cached=JSON.parse(sessionStorage.getItem(cacheKey)||'null');if(Array.isArray(cached)&&cached.length>=Math.min(50,target.length))return cached}catch(e){}
+  const target=baseMatches.slice(0,DPI_N), cacheKey='dpi-v421-compare-role-consistent-'+accountId;
+  try{const cached=JSON.parse(sessionStorage.getItem(cacheKey)||'null');if(Array.isArray(cached)&&cached.length>=Math.min(35,target.length))return cached}catch(e){}
   const out=[];
   // IMPORTANT: comparison must use exactly the same role detector as the main profile.
   // We therefore enrich all 50 ranked games with team-relative stats. The request
@@ -979,9 +968,9 @@ async function runCompare(myIndex,myName){
   if(!id){$('#modalContent').innerHTML=`<h2>Не удалось найти Steam ID</h2><p class="sub">Вставь числовой Steam ID или ссылку на Steam-профиль.</p><button class="btn secondary" onclick="openCompare()">Назад</button>`;return}
   if(!Number.isFinite(myIndex)){ $('#modalContent').innerHTML='<h2>Сравнение недоступно</h2><p class="sub">Для текущего профиля пока не удалось посчитать Player Index.</p>';return}
   if(go)go.disabled=true;
-  $('#modalContent').innerHTML='<div class="compareLoading"><h2>Сравниваю второго игрока…</h2><p>Сначала беру готовую историю матчей, затем точечно уточняю роль. Это снижает число запросов к OpenDota.</p><div id="compareProgress">0 / 50</div></div>';
+  $('#modalContent').innerHTML='<div class="compareLoading"><h2>Сравниваю второго игрока…</h2><p>Сначала беру готовую историю матчей, затем точечно уточняю роль. Это снижает число запросов к OpenDota.</p><div id="compareProgress">0 / 35</div></div>';
   try{
-    const [p,ms]=await Promise.all([get('/players/'+id),get('/players/'+id+'/matches?limit=50&offset=0&lobby_type=7&significant=1')]);
+    const [p,ms]=await Promise.all([get('/players/'+id),get('/players/'+id+'/matches?limit=35&offset=0&lobby_type=7&significant=1')]);
     const hstats=Array.isArray(window.__dpiHeroStats)&&window.__dpiHeroStats.length?window.__dpiHeroStats:await get('/heroStats');
     const base=Array.isArray(ms)?ms.filter(x=>x&&x.match_id):[];
     if(!base.length)throw new Error('У второго игрока нет доступной истории ranked-матчей');

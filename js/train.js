@@ -122,9 +122,28 @@ function card(t,why,s,ms,main){
   ${spark}<div class="trHist">${att.slice(-8).map(a=>`<i class="${a.ok?'ok':''}" title="${new Date(a.t).toLocaleDateString('ru-RU')} · ур.${a.l} · ${esc(a.hero||'')}">${a.val}</i>`).join('')}</div>
   <p class="trProg">${prog}</p>${tr}
   <div class="trForm"><input type="number" step="any" inputmode="decimal" placeholder="${t.u}" aria-label="${t.u}"><input type="text" placeholder="Герой" list="trHeroes"><button class="btn" data-a="add">Записать попытку</button><button class="btn secondary" data-a="skip">Другое задание</button>${can?`<button class="btn secondary" data-a="up" data-to="${can[0]}">${can[1]}</button>`:''}</div></article>`}
+// --- ОКНО: предложение сбоку и само окно с заданиями (раздел на главной больше не показывается)
+function ensureOverlay(){let ov=document.querySelector('#trOverlay');if(ov)return ov;ov=document.createElement('div');ov.id='trOverlay';ov.className='trOverlay';
+  ov.innerHTML='<div class="trWin" role="dialog" aria-modal="true" aria-label="Тренировка твоей роли"><button type="button" class="trClose" aria-label="Закрыть">×</button><div class="trBody"></div></div>';
+  ov.addEventListener('click',e=>{if(e.target===ov||e.target.closest('.trClose'))closeTrain()});document.body.appendChild(ov);return ov}
+function openTrain(){const ov=ensureOverlay();run();ov.classList.add('open');document.body.classList.add('trOpen');hideOffer()}
+function closeTrain(){const ov=document.querySelector('#trOverlay');if(ov)ov.classList.remove('open');document.body.classList.remove('trOpen')}
+function resetTrain(){closeTrain();const t=document.querySelector('#train');if(t)t.remove();hideOffer()}
+function hideOffer(){const o=document.querySelector('#trOffer');if(!o)return;o.classList.remove('show');setTimeout(()=>o.remove(),350)}
+function showOffer(){
+  const id=(window.__dpiProfile||{}).account_id||'x',k='dpi-train-offer-'+id;
+  try{if(sessionStorage.getItem(k))return}catch(e){}
+  document.querySelectorAll('#trOffer').forEach(x=>x.remove());
+  const o=document.createElement('aside');o.id='trOffer';o.className='trOffer';o.setAttribute('role','dialog');o.setAttribute('aria-label','Тренировка твоей роли');
+  o.innerHTML='<button type="button" class="trOfferX" data-o="no" aria-label="Закрыть">×</button><b>Хочешь тренировку своей роли?</b><p>Короткие задания под твою роль и слабые зоны'+(window.__dpiRole?' · '+esc(window.__dpiRole):'')+'.</p><div class="trOfferBtns"><button type="button" class="btn" data-o="yes">Да, открыть</button><button type="button" class="btn secondary" data-o="no">Не сейчас</button></div>';
+  o.addEventListener('click',e=>{const b=e.target.closest('[data-o]');if(!b)return;try{sessionStorage.setItem(k,'1')}catch(_){}if(b.dataset.o==='yes')openTrain();else hideOffer()});
+  document.body.appendChild(o);setTimeout(()=>o.classList.add('show'),1200)}
+window.dpiOpenTrain=()=>openTrain();
+document.addEventListener('keydown',e=>{if(e.key==='Escape')closeTrain()});
+(function(){const l=document.querySelector('#landing');if(!l||!window.MutationObserver)return;new MutationObserver(()=>{if(l.style.display!=='none')resetTrain()}).observe(l,{attributes:true,attributeFilter:['style']})})();
 function paint(){
   const app=document.querySelector('#app'),ms=window.__dpiMatches||[];let sec=document.querySelector('#train');
-  if(!sec){sec=document.createElement('section');sec.id='train';sec.className='card trainSec';const f=app.querySelector('.pcFeed');f?f.before(sec):app.appendChild(sec)}
+  if(!sec){sec=document.createElement('section');sec.id='train';sec.className='card trainSec';ensureOverlay().querySelector('.trBody').appendChild(sec)}
   const s=load(),auto=roleKeyFrom(ms),role=s.role||auto,info=(typeof roleInfoFrom==='function')?roleInfoFrom(ms):{};DPI_ROLE=role||DPI_ROLE;const sig=signals(ms);
   window.__dpiPool=(()=>{const c={};ms.forEach(m=>{c[m.hero_id]=(c[m.hero_id]||0)+1});return Object.entries(c).sort((a,b)=>b[1]-a[1]).slice(0,3).map(([id])=>((window.__dpiHeroes||[]).find(h=>Number(h.id)===Number(id))||{}).name).filter(Boolean)})();
   let body;
@@ -152,5 +171,5 @@ document.addEventListener('click',e=>{const b=e.target.closest&&e.target.closest
   if(a==='exp'){s.lastExport=Date.now();save(s);const u=document.createElement('a');u.href=URL.createObjectURL(new Blob([JSON.stringify(s,null,1)],{type:'application/json'}));u.download='dpi-training.json';u.click();run()}
   if(a==='imp'){const t=prompt('Вставь JSON истории (экспорт из этого сайта):');if(!t)return;try{const j=JSON.parse(t);if(j.v!==1||typeof j.tasks!=='object')throw 0;save(j);run()}catch(_){alert('Файл не подходит: ожидается экспорт версии 1')}}});
 document.addEventListener('change',e=>{if(e.target.matches&&e.target.matches('#train select[data-a=role]')){const s=load();s.role=Number(e.target.value);save(s);run()}});
-const prev=window.dpiEnhance;window.dpiEnhance=function(){prev&&prev();run()};
+const prev=window.dpiEnhance;window.dpiEnhance=function(){prev&&prev();resetTrain();showOffer()};
 })();
