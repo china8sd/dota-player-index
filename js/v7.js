@@ -22,9 +22,9 @@
     if(!id)return modal('<h2>Не удалось найти Steam ID</h2><button class="btn secondary" onclick="openCompare()">Назад</button>');
     modal('<h2>Сравниваю…</h2><div id="compareProgress">0 / 35</div>');
     try{
-      const [p,ms]=await Promise.all([get('/players/'+id),get('/players/'+id+'/matches?limit=35&offset=0&lobby_type=7&significant=1')]);
+      const [p,ms]=await Promise.all([get('/players/'+id),get(dpiMatchesPath(id))]);
       const hs=window.__dpiHeroStats&&window.__dpiHeroStats.length?window.__dpiHeroStats:await get('/heroStats');
-      const base=(Array.isArray(ms)?ms:[]).filter(x=>x&&x.match_id);if(!base.length)throw new Error('У второго игрока нет ranked-матчей');
+      const base=dpiModeFilter(ms).slice(0,DPI_N);if(!base.length)throw new Error('У второго игрока нет матчей в режиме «'+dpiModeLabel()+'»');
       const full=await hydrateCompare50(id,base,(i,t)=>{const e=$('#compareProgress');if(e)e.textContent=i+' / '+t});
       const rm=new Map(hs.map(h=>[Number(h.id),h.roles||[]]));full.forEach(m=>m.__heroRoles=rm.get(Number(m.hero_id))||[]);
       const r0=DPI_ROLE;DPI_ROLE=roleKeyFrom(full);const o=calc(full);DPI_ROLE=r0;

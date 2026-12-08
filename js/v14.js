@@ -7,7 +7,7 @@
   const win=m=>(m.player_slot<128)===!!m.radiant_win;
 
   // ---------- 1. ДИНАМИКА МЕЖДУ ВИЗИТАМИ ----------
-  const DK=()=>'dpi-dyn-'+aid();
+  const DK=()=>'dpi-dyn-'+aid()+((window.dpiMode&&window.dpiMode()!=='ranked')?'-'+window.dpiMode():'');
   const readDyn=()=>{try{const a=JSON.parse(localStorage.getItem(DK())||'[]');return Array.isArray(a)?a:[]}catch(e){return[]}};
   const writeDyn=a=>{try{localStorage.setItem(DK(),JSON.stringify(a.slice(-40)))}catch(e){}};
   function trainStats(){try{const s=JSON.parse(localStorage.getItem('dpi-train-'+aid())||'null');if(!s||!s.tasks)return {att:0,ok:0,done:0};
@@ -94,6 +94,8 @@
     const h=sec.querySelector('h2');h.setAttribute('role','button');h.tabIndex=0;h.style.cursor='pointer';
     const tg=()=>{sec.classList.toggle('col');h.setAttribute('aria-expanded',!sec.classList.contains('col'))};
     h.onclick=tg;h.onkeydown=e=>{if(e.key==='Enter'||e.key===' '){e.preventDefault();tg()}};
+    const mode=window.dpiMode?window.dpiMode():'ranked';
+    if(mode==='turbo'||mode==='all'){sec.querySelector('#benchBody').innerHTML='<p class="sub">В режимах Turbo и «все режимы» сравнение с бенчмарками не считаем: бенчмарки OpenDota сняты на обычных матчах, а в Turbo золота и опыта значительно больше, цифры были бы несопоставимы. Переключись на Ranked или Unranked.</p>';return sec}
     const token=aid();
     fillBench(sec.querySelector('#benchBody'),ms,token).catch(()=>{const b=sec.querySelector('#benchBody');if(b)b.innerHTML='<p class="sub">Не удалось загрузить бенчмарки.</p>'});
     return sec;

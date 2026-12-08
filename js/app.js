@@ -6,7 +6,20 @@ const n=(x,d=0)=>Number.isFinite(Number(x))?Number(x):d;
 const avg=(a)=>a.length?a.reduce((x,y)=>x+y,0)/a.length:null;
 const fmt=(x,d=0)=>x==null||!Number.isFinite(x)?'—':x.toFixed(d);
 const DPI_N=35;      // сколько последних игр анализируем
-const DPI_CMP=15;    // окно для сравнения «сейчас / раньше»
+const DPI_CMP=15;
+// Режимы игр: ranked (по умолчанию), обычные unranked, Turbo, все режимы вместе
+const DPI_MODES={
+  ranked:{label:'Ranked',q:'lobby_type=7&significant=1',limit:35},
+  normal:{label:'Обычные (unranked)',q:'lobby_type=0&significant=1',limit:35},
+  turbo:{label:'Turbo',q:'game_mode=23&significant=0',limit:35},
+  all:{label:'Все режимы',q:'significant=0',limit:80}
+};
+function dpiMode(){let m=window.__dpiMode;if(!DPI_MODES[m]){try{m=localStorage.getItem('dpi-mode')}catch(e){}}return DPI_MODES[m]?m:'ranked'}
+function dpiModeQuery(){return DPI_MODES[dpiMode()].q}
+function dpiModeLabel(){return DPI_MODES[dpiMode()].label}
+// «все режимы»: берём публичные игры и ranked, без ботов, туториалов и турниров
+function dpiModeFilter(rows){const a=(Array.isArray(rows)?rows:[]).filter(x=>x&&x.match_id);return dpiMode()==='all'?a.filter(x=>x.lobby_type===0||x.lobby_type===7):a}
+function dpiMatchesPath(id){return '/players/'+id+'/matches?limit='+DPI_MODES[dpiMode()].limit+'&offset=0&'+dpiModeQuery()}    // окно для сравнения «сейчас / раньше»
 // Индекс 1–10 по винрейту: <50% → 4, 50.5% → 6, 51% → 8, 52%+ → 10 (между точками — линейно)
 function indexFromWr(wr){
   if(!Number.isFinite(wr))return null;
@@ -496,7 +509,7 @@ function topAllTimeHeroes(){
   let min=10;for(const t of [10,5,3,1]){min=t;if(rows.filter(r=>r.games>=t).length>=10)break}
   const top=rows.filter(r=>r.games>=min).map(r=>({...r,wr:r.wins/r.games*100})).sort((a,b)=>b.wr-a.wr||b.games-a.games).slice(0,10);
   if(!top.length)return '';
-  return `<div class="allHeroes"><div class="allStatsLbl">10 ЛУЧШИХ ГЕРОЕВ ЗА ВСЁ ВРЕМЯ · RANKED <small>от ${min} игр на герое</small></div><div class="allHeroGrid">${top.map(r=>{const h=info.get(r.id)||{};const img=heroImage(h);const name=h.localized_name||('Hero '+r.id);return `<div class="allHero" title="${esc(name)} · ${r.games} игр"><div class="allHeroImg">${img?`<img src="${esc(img)}" alt="${esc(name)}" loading="lazy" onerror="this.style.visibility='hidden'">`:''}</div><b class="${r.wr>=50?'good':'bad'}">${fmt(r.wr,0)}%</b><span>${esc(name)} · ${r.games}</span></div>`}).join('')}</div></div>`;
+  return `<div class="allHeroes"><div class="allStatsLbl">10 ЛУЧШИХ ГЕРОЕВ ЗА ВСЁ ВРЕМЯ · ${esc(dpiModeLabel().toUpperCase())} <small>от ${min} игр на герое</small></div><div class="allHeroGrid">${top.map(r=>{const h=info.get(r.id)||{};const img=heroImage(h);const name=h.localized_name||('Hero '+r.id);return `<div class="allHero" title="${esc(name)} · ${r.games} игр"><div class="allHeroImg">${img?`<img src="${esc(img)}" alt="${esc(name)}" loading="lazy" onerror="this.style.visibility='hidden'">`:''}</div><b class="${r.wr>=50?'good':'bad'}">${fmt(r.wr,0)}%</b><span>${esc(name)} · ${r.games}</span></div>`}).join('')}</div></div>`;
 }
 function renderFormChart(ms){
   const src=ms.slice(0,DPI_N).reverse();
@@ -599,7 +612,7 @@ function render(ms,p,heroes){
   // «В мете на твоей роли»: винрейт героев в рейтинге игрока (его ранг ± соседние), роль героя — по таблице roles.js
   const metaHeroes=(()=>{try{
     const hs=window.__dpiHeroStats,rk=roleKeyFrom(ms);
-    if(!rk||!Array.isArray(hs)||!window.dpiHeroPrior)return [];
+    if(!rk||!Array.isArray(hs)||!window.dpiHeroPrior||dpiMode()==='turbo'||dpiMode()==='all')return [];
     const rt=Number(p?.rank_tier),b=Number.isFinite(rt)&&rt>=10?Math.min(8,Math.floor(rt/10)):4;
     const bs=[b-1,b,b+1].filter(x=>x>=1&&x<=8);
     const rows=hs.map(h=>{const pr=window.dpiHeroPrior(h.id);if(!pr||!pr.includes(rk))return null;let pick=0,w=0;bs.forEach(k=>{pick+=Number(h[k+'_pick'])||0;w+=Number(h[k+'_win'])||0});return pick>0?{h,pick,wr:w/pick*100}:null}).filter(Boolean);
@@ -702,7 +715,7 @@ function render(ms,p,heroes){
 
 async function hydrateRecent50(accountId,baseMatches){
   const target=baseMatches.slice(0,DPI_N);
-  const cacheKey='dpi-v430-full35-'+accountId;
+  const cacheKey='dpi-v431-full35-'+dpiMode()+'-'+accountId;
   try{
     const cached=JSON.parse(sessionStorage.getItem(cacheKey)||'null');
     if(Array.isArray(cached)&&cached.length) return cached;
@@ -746,14 +759,14 @@ async function hydrateRecent50(accountId,baseMatches){
 function loadingMarkup(title='Анализирую матчи…',sub='Загружаю реальные данные OpenDota.'){return `<div class="loadingScreen"><div class="loadingPanel dpiLoad"><div class="loadGifs" aria-hidden="true"><img src="assets/load-1.gif" alt=""><img src="assets/load-2.gif" alt=""><img src="assets/load-3.gif" alt=""></div><div class="loadingTitle">${esc(title)}</div><div class="loadingSub">${esc(sub)}</div><div class="dpiBar"><i id="loadProgress"></i><span id="loadPct">0%</span></div><div class="loadingStats"><span id="loadStage">Подготовка…</span><b id="loadCount">0 / 35</b></div></div></div>`}
 function updateLoading(i,total,stage='Считаю показатели…'){const pct=Math.round((i/Math.max(1,total))*100),bar=document.querySelector('#loadProgress'),pc=document.querySelector('#loadPct'),count=document.querySelector('#loadCount'),label=document.querySelector('#loadStage');if(bar)bar.style.width=pct+'%';if(pc)pc.textContent=pct+'%';if(count)count.textContent=`${i} / ${total}`;if(label)label.textContent=stage}
 async function loadProfile(id){
-  window.__dpiAll=null;window.__dpiAllRows=[];
+  window.__dpiAll=null;window.__dpiAllRows=[];window.__dpiMode=dpiMode();
   const [p,ms,hstats]=await Promise.all([
     get('/players/'+id),
-    get('/players/'+id+'/matches?limit=35&offset=0&lobby_type=7&significant=1'),
+    get(dpiMatchesPath(id)),
       get('/heroStats')
   ]);
-  const base=Array.isArray(ms)?ms.filter(x=>x&&x.match_id):[];
-  if(!base.length) throw new Error('OpenDota не вернул ranked-матчи для этого аккаунта');
+  const base=dpiModeFilter(ms).slice(0,DPI_N);
+  if(!base.length) throw new Error('OpenDota не вернул матчи в режиме «'+dpiModeLabel()+'» для этого аккаунта');
   const ms2=await hydrateRecent50(id,base);
   window.__dpiHeroStats=Array.isArray(hstats)?hstats:[];
   const heroRoleMap=new Map((Array.isArray(hstats)?hstats:[]).map(h=>[Number(h.id),Array.isArray(h.roles)?h.roles:[]]));
@@ -769,7 +782,7 @@ async function loadProfile(id){
 // все герои за всё время: необязательный запрос, без повторов и не задерживает показ профиля
 async function loadAllHeroes(id){
   try{
-    const allRows=await get('/players/'+id+'/heroes?lobby_type=7&significant=1',4);
+    const allRows=await get('/players/'+id+'/heroes?'+dpiModeQuery(),4);
     const rows=(Array.isArray(allRows)?allRows:[]).filter(r=>Number(r.games)>0);
     const g=rows.reduce((a,r)=>a+Number(r.games),0),w=rows.reduce((a,r)=>a+(Number(r.win)||0),0);
     if(!g)return;
@@ -780,14 +793,14 @@ async function loadAllHeroes(id){
 }
 function allSlotHtml(){
   const A=window.__dpiAll;if(!A)return '';
-  return `<div class="allStats"><div class="allStatsLbl">ВСЕ ГЕРОИ · RANKED</div><div class="allStatsRow"><div><b>${A.games.toLocaleString('ru-RU')}</b><span>игр</span></div><div><b class="${A.wr>=50?'good':'bad'}">${fmt(A.wr,1)}%</b><span>винрейт</span></div><div><b>${A.heroes}</b><span>героев сыграно</span></div></div></div>`+topAllTimeHeroes();
+  return `<div class="allStats"><div class="allStatsLbl">ВСЕ ГЕРОИ · ${esc(dpiModeLabel().toUpperCase())}</div><div class="allStatsRow"><div><b>${A.games.toLocaleString('ru-RU')}</b><span>игр</span></div><div><b class="${A.wr>=50?'good':'bad'}">${fmt(A.wr,1)}%</b><span>винрейт</span></div><div><b>${A.heroes}</b><span>героев сыграно</span></div></div></div>`+topAllTimeHeroes();
 }
 $('#load').onclick=async()=>{
   const id=accountFrom($('#steam').value.trim());
   if(!id){if(window.dpiNameSearch){window.dpiNameSearch($('#steam').value.trim());return} $('#app').innerHTML='<div class="card section"><h2>Не удалось найти Steam ID</h2><p>Вставь числовой Steam ID или ссылку вида steamcommunity.com/profiles/...</p></div>';return}
   $('#load').disabled=true;$('#load').textContent='Анализирую…';
   $('#app').innerHTML=loadingMarkup('Dota Player Index загружает ваш профиль…','Получаем профиль и историю матчей.');
-  try{await loadProfile(id)}catch(e){const msg=String(e?.message||e); const rate=/429|Failed to fetch|NetworkError|Load failed/i.test(msg); const noRanked=/ranked-матчи/i.test(msg); if(noRanked){$('#app').innerHTML=`<div class="card section"><h2>Ranked-матчи не найдены</h2><p>OpenDota не вернул ranked-матчи для этого аккаунта. Частые причины: закрыта публичная история матчей в настройках Dota 2 или аккаунт давно не играл ranked.</p><p class="notice">Загляни в профиль на Dotabuff: там видно, есть ли игры и открыта ли история.</p><div class="v4actions"><a class="btn" href="https://www.dotabuff.com/players/${esc(id)}" target="_blank" rel="noopener">Открыть профиль в Dotabuff</a></div></div>`; return} $('#app').innerHTML=`<div class="card section"><h2>Ошибка загрузки</h2><p>${esc(msg)}.</p><p class="notice">${rate?'OpenDota сейчас ограничивает или не принимает браузерные запросы. Я добавил повторные попытки и более медленную загрузку матчей, но если API перегружен — подожди 30–60 секунд и попробуй снова.':'Проверь Steam ID и попробуй ещё раз.'}</p></div>`}
+  try{await loadProfile(id)}catch(e){const msg=String(e?.message||e); const rate=/429|Failed to fetch|NetworkError|Load failed/i.test(msg); const noRanked=/не вернул матчи/i.test(msg); if(noRanked){$('#app').innerHTML=`<div class="card section"><h2>Матчи не найдены</h2><p>${esc(msg)}. Частые причины: закрыта публичная история матчей в настройках Dota 2 или в этом режиме у аккаунта нет игр. Попробуй переключить режим игр (Ranked, Turbo, обычные или все вместе) и запустить анализ снова.</p><p class="notice">Загляни в профиль на Dotabuff: там видно, есть ли игры и открыта ли история.</p><div class="v4actions"><a class="btn" href="https://www.dotabuff.com/players/${esc(id)}" target="_blank" rel="noopener">Открыть профиль в Dotabuff</a></div></div>`; return} $('#app').innerHTML=`<div class="card section"><h2>Ошибка загрузки</h2><p>${esc(msg)}.</p><p class="notice">${rate?'OpenDota сейчас ограничивает или не принимает браузерные запросы. Я добавил повторные попытки и более медленную загрузку матчей, но если API перегружен — подожди 30–60 секунд и попробуй снова.':'Проверь Steam ID и попробуй ещё раз.'}</p></div>`}
   finally{$('#load').disabled=false;$('#load').textContent='Анализировать'}
 };
 $('#steam').addEventListener('keydown',e=>{
@@ -867,7 +880,7 @@ function openRecent50Summary(){
   const card=h=>{const a=heroLossAnalysis(h);const table=a.rows.slice(0,4).map(r=>`<tr><td>${esc(r[0])}</td><td>${fmt(r[1],r[3])}</td><td>${fmt(r[2],r[3])}</td></tr>`).join('');return `<div class="recent50HeroItem"><div>${heroImage(h)?`<img src="${esc(heroImage(h))}" alt="${esc(h.name)}" loading="lazy" onerror="this.style.visibility='hidden'">`:'<div class="heroVisual">⚔️</div>'}</div><div><div class="recent50HeroName">${esc(h.name)}</div><div class="recent50HeroMeta">${h.games} ${h.games===1?'игра':'игр'} · ${h.wins} побед · ${h.games-h.wins} поражений</div><div class="heroDeep"><b>${esc(a.short)}</b>${a.rows.length?`<table class="heroDeepTable"><tr><td></td><td>WIN</td><td>LOSS</td></tr>${table}</table>`:''}<span>${esc(a.advice)}</span></div></div><div class="recent50HeroWR ${h.winrate>=50?'good':'bad'}">${fmt(h.winrate,1)}%</div></div>`};
   const la=lossAnalysis(ms), adv=personalizedAdvice(la);
   const driverHtml=la.drivers.map(d=>`<div class="lossDriver"><b>${esc(d[0])}: ${d[0]==='Deaths'?fmt(d[2],1):fmt(d[2],d[3])} в поражениях</b><span>Разница с победами: ${Math.abs(d.d).toFixed(d[3])}. Здесь есть устойчивый статистический сигнал, но он не доказывает причинность.</span></div>`).join('');
-  $('#modalContent').innerHTML=`<h2>Сводка за последние ${ms.length} игр</h2><p class="sub">Здесь всё считается только по последним ${ms.length} ranked-матчам. Для каждого героя сравниваем его победы и поражения. Если игр мало, вывод осторожнее.</p><div class="lossHeadline"><div class="lossKpi"><div class="big">${fmt(c?.wr,1)}%</div><div class="small">WR за выборку</div></div><div class="lossKpi"><div class="big">${c?.w||0}</div><div class="small">побед</div></div><div class="lossKpi"><div class="big">${Math.max(0,(c?.games||0)-(c?.w||0))}</div><div class="small">поражений</div></div></div><div class="modalSectionTitle">ЧТО ЧАЩЕ ОТЛИЧАЕТ ТВОИ ПОРАЖЕНИЯ</div><div class="lossAdviceGrid"><div class="lossAdvice"><b>${esc(adv.title)}</b><span>${esc(adv.text)}</span></div></div><div class="lossDriverGrid">${driverHtml||'<div class="lossDriver"><b>Явного сигнала нет</b><span>Показатели побед и поражений близки.</span></div>'}</div><div class="modalSectionTitle">ГЕРОИ · ПОЛНЫЙ СПИСОК ПОСЛЕДНИХ ${ms.length}</div><div class="recent50HeroGrid"><div class="recent50HeroSection"><div class="recent50HeroTitle">ЛУЧШИЕ · 50%+ WR</div>${best.map(card).join('')||'<div class="sub">Нет героев в этой группе.</div>'}</div><div class="recent50HeroSection bad"><div class="recent50HeroTitle bad">ХУДШИЕ · НИЖЕ 50% WR</div>${worst.map(card).join('')||'<div class="sub">Нет героев в этой группе.</div>'}</div></div><p class="notice">Важно: «разница» показывает, что статистически связано с победами/поражениями в этой выборке. Это не доказательство того, что именно показатель вызвал поражение.</p>`;
+  $('#modalContent').innerHTML=`<h2>Сводка за последние ${ms.length} игр</h2><p class="sub">Здесь всё считается только по последним ${ms.length} матчам (режим: ${dpiModeLabel()}). Для каждого героя сравниваем его победы и поражения. Если игр мало, вывод осторожнее.</p><div class="lossHeadline"><div class="lossKpi"><div class="big">${fmt(c?.wr,1)}%</div><div class="small">WR за выборку</div></div><div class="lossKpi"><div class="big">${c?.w||0}</div><div class="small">побед</div></div><div class="lossKpi"><div class="big">${Math.max(0,(c?.games||0)-(c?.w||0))}</div><div class="small">поражений</div></div></div><div class="modalSectionTitle">ЧТО ЧАЩЕ ОТЛИЧАЕТ ТВОИ ПОРАЖЕНИЯ</div><div class="lossAdviceGrid"><div class="lossAdvice"><b>${esc(adv.title)}</b><span>${esc(adv.text)}</span></div></div><div class="lossDriverGrid">${driverHtml||'<div class="lossDriver"><b>Явного сигнала нет</b><span>Показатели побед и поражений близки.</span></div>'}</div><div class="modalSectionTitle">ГЕРОИ · ПОЛНЫЙ СПИСОК ПОСЛЕДНИХ ${ms.length}</div><div class="recent50HeroGrid"><div class="recent50HeroSection"><div class="recent50HeroTitle">ЛУЧШИЕ · 50%+ WR</div>${best.map(card).join('')||'<div class="sub">Нет героев в этой группе.</div>'}</div><div class="recent50HeroSection bad"><div class="recent50HeroTitle bad">ХУДШИЕ · НИЖЕ 50% WR</div>${worst.map(card).join('')||'<div class="sub">Нет героев в этой группе.</div>'}</div></div><p class="notice">Важно: «разница» показывает, что статистически связано с победами/поражениями в этой выборке. Это не доказательство того, что именно показатель вызвал поражение.</p>`;
   $('#modal').classList.add('open'); $('#modal').querySelector('.modalBox')?.classList.add('wide');
 }
 function openWhyLose(){
@@ -886,7 +899,7 @@ function openWhy(){
   const c=window.__dpiCurrent;
   if(!c){return}
   const entries=whyIndex(c);
-  $('#modalContent').innerHTML='<h2>Почему такой Player Index?</h2><p>Индекс (1–10) считается только по винрейту за последние '+(window.__dpiMatches||[]).length+' ranked-игр: ниже 50% — 4, 50.5% — 6, 51% — 8, 52% и выше — 10. Сейчас: '+fmt(c.wr,1)+'% WR → '+c.index+' из 10.</p><p class="sub">Ниже — семь игровых зон. На индекс они не влияют, а показывают, как ты играешь и что можно подтянуть.</p>'+entries.map(x=>`<p><b>${esc(x[0])} — ${Number.isFinite(x[1])?Math.round(x[1]):'—'}/100</b><br><span class="sub">${esc(x[2])}</span></p>`).join('')+'<p class="notice">Это внутренний индекс сервиса, а не percentile и не сравнение с другими игроками. Оценка зон — 0–100 по нормам твоей роли.</p>';
+  $('#modalContent').innerHTML='<h2>Почему такой Player Index?</h2><p>Индекс (1–10) считается только по винрейту за последние '+(window.__dpiMatches||[]).length+' игр (режим: '+dpiModeLabel()+'): ниже 50% — 4, 50.5% — 6, 51% — 8, 52% и выше — 10. Сейчас: '+fmt(c.wr,1)+'% WR → '+c.index+' из 10.</p><p class="sub">Ниже — семь игровых зон. На индекс они не влияют, а показывают, как ты играешь и что можно подтянуть.</p>'+entries.map(x=>`<p><b>${esc(x[0])} — ${Number.isFinite(x[1])?Math.round(x[1]):'—'}/100</b><br><span class="sub">${esc(x[2])}</span></p>`).join('')+'<p class="notice">Это внутренний индекс сервиса, а не percentile и не сравнение с другими игроками. Оценка зон — 0–100 по нормам твоей роли.</p>';
   $('#modal').classList.add('open');
 }
 function openStyleInfo(){
@@ -912,21 +925,21 @@ function openRoleList(){
 function openRoleWhy(){
   const ms=(window.__dpiMatches||[]).slice(0,DPI_N), info=roleInfoFrom(ms), labels={1:'Керри',2:'Мид',3:'Оффлейн',4:'Софт-саппорт',5:'Хард-саппорт'};
   const rows=info.sorted.map(k=>`<div class="roleExplainRow"><b>${esc(labels[k])}</b><span>${info.counts[k]} игр</span></div>`).join('');
-  $('#modalContent').innerHTML=`<h2>Почему мы определили эту роль?</h2><p class="sub">Роль определяется по последним ${info.total} ranked-играм. Для каждой игры выбирается наиболее вероятная позиция, после чего мы смотрим распределение позиций по всей выборке.</p><div class="roleExplainMain"><b>${esc(info.primary)}${info.secondary?' / '+esc(info.secondary):''}</b><span>уверенность: ${esc(info.confidenceLabel)} · ${Math.round(info.confidence)}%</span></div><div class="roleExplainGrid">${rows}</div><div class="modalSectionTitle">РАСПРЕДЕЛЕНИЕ ПОЗИЦИЙ</div><div class="lossAdviceGrid"><div class="lossAdvice"><b>Последние ${info.total} игр</b><span>Основная роль — та позиция, на которой игрок провёл больше всего матчей в этой выборке.</span></div></div><p class="notice">Если две роли близки, мы показываем обе. Это лучше, чем насильно называть игрока чистым мидером или саппортом.</p>`;
+  $('#modalContent').innerHTML=`<h2>Почему мы определили эту роль?</h2><p class="sub">Роль определяется по последним ${info.total} играм. Для каждой игры выбирается наиболее вероятная позиция, после чего мы смотрим распределение позиций по всей выборке.</p><div class="roleExplainMain"><b>${esc(info.primary)}${info.secondary?' / '+esc(info.secondary):''}</b><span>уверенность: ${esc(info.confidenceLabel)} · ${Math.round(info.confidence)}%</span></div><div class="roleExplainGrid">${rows}</div><div class="modalSectionTitle">РАСПРЕДЕЛЕНИЕ ПОЗИЦИЙ</div><div class="lossAdviceGrid"><div class="lossAdvice"><b>Последние ${info.total} игр</b><span>Основная роль — та позиция, на которой игрок провёл больше всего матчей в этой выборке.</span></div></div><p class="notice">Если две роли близки, мы показываем обе. Это лучше, чем насильно называть игрока чистым мидером или саппортом.</p>`;
   $('#modal').classList.add('open');
 }
 
 function openCompare(){
   const current=window.__dpiCurrent, profile=window.__dpiProfile||{};
   const currentName=profile.personaname||profile.name||'Ты';
-  $('#modalContent').innerHTML=`<h2>↔ Сравнить с игроком</h2><p class="sub">Добавь Steam ID или ссылку на профиль. Сравним Player Index, WR, GPM, XPM и основную роль двух игроков.</p><div class="comparePlayerForm"><input id="compareSteam" placeholder="Steam ID или ссылка на профиль Steam"><button class="btn" id="compareGo">Сравнить</button></div><div class="compareHint">Второй профиль анализируется тем же способом: последние 35 ranked-матчей.</div>`;
+  $('#modalContent').innerHTML=`<h2>↔ Сравнить с игроком</h2><p class="sub">Добавь Steam ID или ссылку на профиль. Сравним Player Index, WR, GPM, XPM и основную роль двух игроков.</p><div class="comparePlayerForm"><input id="compareSteam" placeholder="Steam ID или ссылка на профиль Steam"><button class="btn" id="compareGo">Сравнить</button></div><div class="compareHint">Второй профиль анализируется тем же способом: последние 35 матчей в режиме «${dpiModeLabel()}».</div>`;
   $('#modal').classList.add('open');
   $('#compareGo').onclick=()=>runCompare(current?.index,currentName);
   $('#compareSteam').addEventListener('keydown',e=>{if(e.key==='Enter')runCompare(current?.index,currentName)});
   setTimeout(()=>$('#compareSteam')?.focus(),50);
 }
 async function hydrateCompare50(accountId,baseMatches,onProgress){
-  const target=baseMatches.slice(0,DPI_N), cacheKey='dpi-v421-compare-role-consistent-'+accountId;
+  const target=baseMatches.slice(0,DPI_N), cacheKey='dpi-v421-compare-role-consistent-'+dpiMode()+'-'+accountId;
   try{const cached=JSON.parse(sessionStorage.getItem(cacheKey)||'null');if(Array.isArray(cached)&&cached.length>=Math.min(35,target.length))return cached}catch(e){}
   const out=[];
   // IMPORTANT: comparison must use exactly the same role detector as the main profile.
@@ -973,13 +986,13 @@ async function runCompare(myIndex,myName){
     const [p,ms]=await Promise.all([get('/players/'+id),get('/players/'+id+'/matches?limit=35&offset=0&lobby_type=7&significant=1')]);
     const hstats=Array.isArray(window.__dpiHeroStats)&&window.__dpiHeroStats.length?window.__dpiHeroStats:await get('/heroStats');
     const base=Array.isArray(ms)?ms.filter(x=>x&&x.match_id):[];
-    if(!base.length)throw new Error('У второго игрока нет доступной истории ranked-матчей');
+    if(!base.length)throw new Error('У второго игрока нет доступной истории матчей в этом режиме');
     const full=await hydrateCompare50(id,base,(i,t)=>{const el=$('#compareProgress');if(el)el.textContent=`${i} / ${t}`});
     const heroRoleMap=new Map((Array.isArray(hstats)?hstats:[]).map(h=>[Number(h.id),Array.isArray(h.roles)?h.roles:[]]));
     full.forEach(m=>{m.__heroRoles=heroRoleMap.get(Number(m.hero_id))||[];});
     const _r0=DPI_ROLE; DPI_ROLE=roleKeyFrom(full); const other=calc(full); DPI_ROLE=_r0; const otherName=p?.profile?.personaname||p?.personaname||p?.name||'Игрок', otherRole=roleFrom(full), otherRoleIcon=roleAsset(otherRole), otherAvatar=p?.profile?.avatarfull||p?.profile?.avatarmedium||p?.profile?.avatar||'', otherTier=p?.rank_tier??p?.profile?.rank_tier??full.find(x=>x?.rank_tier!=null)?.rank_tier??base.find(x=>x?.rank_tier!=null)?.rank_tier, otherRank=rankLabel(otherTier), otherRankIcon=rankAsset(otherTier), myProfile=window.__dpiProfile||{}, myAvatar=myProfile.avatarfull||myProfile.avatarmedium||myProfile.avatar||'', myRole=window.__dpiRole||'Смешанная роль', myRoleIcon=roleAsset(myRole), myTier=myProfile.rank_tier??myProfile?.profile?.rank_tier??window.__dpiMatches?.find(x=>x?.rank_tier!=null)?.rank_tier, myRank=rankLabel(myTier), myRankIcon=rankAsset(myTier), diff=Math.round(myIndex-other.index);
     const relation=diff===0?'Одинаковый Player Index':diff>0?`У тебя выше на ${Math.abs(diff)}`:`У второго игрока выше на ${Math.abs(diff)}`;
-    $('#modalContent').innerHTML=`<div class="compareBox"><div class="compareLabel">СРАВНЕНИЕ ИГРОКОВ</div><div class="compareNames"><div class="compareSide">${myAvatar?`<img class="compareAvatar" src="${esc(myAvatar)}" alt="">`:''}<span>ТЫ</span><b>${esc(myName)}</b><div class="compareRankRow">${myRankIcon?`<img class="compareRankIcon" src="${myRankIcon}" alt="${esc(myRank)}">`:''}<span class="compareRankText">${esc(myRank)}</span></div><div class="compareRoleLine">${myRoleIcon?`<img class="compareRoleIcon" src="assets/${myRoleIcon}" alt="">`:''}<b>${esc(myRole)}</b></div><div class="compareIndex">${Math.round(myIndex)}</div><div class="compareStats"><div class="compareStat"><span>WR</span><b>${fmt(window.__dpiCurrent?.wr,1)}%</b></div><div class="compareStat"><span>GPM</span><b>${fmt(window.__dpiCurrent?.gpm,0)}</b></div><div class="compareStat"><span>XPM</span><b>${fmt(window.__dpiCurrent?.xpm,0)}</b></div><div class="compareStat"><span>Роль</span><b>${esc(myRole)}</b></div></div></div><div class="compareVs">VS</div><div class="compareSide">${otherAvatar?`<img class="compareAvatar" src="${esc(otherAvatar)}" alt="">`:''}<span>ИГРОК</span><b>${esc(otherName)}</b><div class="compareRankRow">${otherRankIcon?`<img class="compareRankIcon" src="${otherRankIcon}" alt="${esc(otherRank)}">`:''}<span class="compareRankText">${esc(otherRank)}</span></div><div class="compareRoleLine">${otherRoleIcon?`<img class="compareRoleIcon" src="assets/${otherRoleIcon}" alt="">`:''}<b>${esc(otherRole)}</b></div><div class="compareIndex">${Number.isFinite(other.index)?Math.round(other.index):'—'}</div><div class="compareStats"><div class="compareStat"><span>WR</span><b>${fmt(other.wr,1)}%</b></div><div class="compareStat"><span>GPM</span><b>${fmt(other.gpm,0)}</b></div><div class="compareStat"><span>XPM</span><b>${fmt(other.xpm,0)}</b></div><div class="compareStat"><span>Роль</span><b>${esc(otherRole)}</b></div></div></div></div><div class="compareDiff"><div class="compareLabel">РАЗНИЦА PLAYER INDEX</div><b>${esc(relation)}</b></div><div class="compareHint">Сравнение использует одинаковую методику и последние доступные ranked-матчи обоих игроков.</div></div>`;
+    $('#modalContent').innerHTML=`<div class="compareBox"><div class="compareLabel">СРАВНЕНИЕ ИГРОКОВ</div><div class="compareNames"><div class="compareSide">${myAvatar?`<img class="compareAvatar" src="${esc(myAvatar)}" alt="">`:''}<span>ТЫ</span><b>${esc(myName)}</b><div class="compareRankRow">${myRankIcon?`<img class="compareRankIcon" src="${myRankIcon}" alt="${esc(myRank)}">`:''}<span class="compareRankText">${esc(myRank)}</span></div><div class="compareRoleLine">${myRoleIcon?`<img class="compareRoleIcon" src="assets/${myRoleIcon}" alt="">`:''}<b>${esc(myRole)}</b></div><div class="compareIndex">${Math.round(myIndex)}</div><div class="compareStats"><div class="compareStat"><span>WR</span><b>${fmt(window.__dpiCurrent?.wr,1)}%</b></div><div class="compareStat"><span>GPM</span><b>${fmt(window.__dpiCurrent?.gpm,0)}</b></div><div class="compareStat"><span>XPM</span><b>${fmt(window.__dpiCurrent?.xpm,0)}</b></div><div class="compareStat"><span>Роль</span><b>${esc(myRole)}</b></div></div></div><div class="compareVs">VS</div><div class="compareSide">${otherAvatar?`<img class="compareAvatar" src="${esc(otherAvatar)}" alt="">`:''}<span>ИГРОК</span><b>${esc(otherName)}</b><div class="compareRankRow">${otherRankIcon?`<img class="compareRankIcon" src="${otherRankIcon}" alt="${esc(otherRank)}">`:''}<span class="compareRankText">${esc(otherRank)}</span></div><div class="compareRoleLine">${otherRoleIcon?`<img class="compareRoleIcon" src="assets/${otherRoleIcon}" alt="">`:''}<b>${esc(otherRole)}</b></div><div class="compareIndex">${Number.isFinite(other.index)?Math.round(other.index):'—'}</div><div class="compareStats"><div class="compareStat"><span>WR</span><b>${fmt(other.wr,1)}%</b></div><div class="compareStat"><span>GPM</span><b>${fmt(other.gpm,0)}</b></div><div class="compareStat"><span>XPM</span><b>${fmt(other.xpm,0)}</b></div><div class="compareStat"><span>Роль</span><b>${esc(otherRole)}</b></div></div></div></div><div class="compareDiff"><div class="compareLabel">РАЗНИЦА PLAYER INDEX</div><b>${esc(relation)}</b></div><div class="compareHint">Сравнение использует одинаковую методику и последние доступные матчи обоих игроков в режиме «${dpiModeLabel()}».</div></div>`;
   }catch(e){$('#modalContent').innerHTML=`<h2>Не удалось сравнить</h2><p class="sub">${esc(e.message)}</p><button class="btn secondary" onclick="openCompare()">Попробовать снова</button>`}
 }
 

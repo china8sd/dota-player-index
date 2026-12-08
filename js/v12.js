@@ -25,7 +25,7 @@
     if(!sec||sec.querySelector('.errDet'))return;
     const ms=window.__dpiMatches||[],pr=lossProblemCard(ms),w=ms.filter(win),l=ms.filter(x=>!win(x));
     const names=(pr.evidence||[]).map(e=>e.split(' · ')[0]).filter(k=>INFO[k]).slice(0,3);
-    const meta=`<h3 class="errSub">Чем проигранные матчи отличаются от выигранных</h3><p class="errMeta">«Главный риск» выше показывает самую слабую зону профиля в целом, а ниже разбор именно поражений. База: ${w.length} побед и ${l.length} поражений из последних ${ms.length} ranked-игр. ${Math.min(w.length,l.length)<5?'В меньшей группе меньше 5 игр, поэтому вывод осторожный. ':''}Это сравнение побед и поражений: оно показывает, чем проигранные матчи отличаются, но не доказывает причину.</p>`;
+    const meta=`<h3 class="errSub">Чем проигранные матчи отличаются от выигранных</h3><p class="errMeta">«Главный риск» выше показывает самую слабую зону профиля в целом, а ниже разбор именно поражений. База: ${w.length} побед и ${l.length} поражений из последних ${ms.length} игр. ${Math.min(w.length,l.length)<5?'В меньшей группе меньше 5 игр, поэтому вывод осторожный. ':''}Это сравнение побед и поражений: оно показывает, чем проигранные матчи отличаются, но не доказывает причину.</p>`;
     sec.insertAdjacentHTML('beforeend',`<div class="errDet">${meta}${names.length?names.map(k=>metricCard(k,w,l)).join(''):`<p>${esc(pr.text||'')}</p>`}</div>`)}
   function heroIcons(){
     const top=document.querySelector('#app .pcard .pcTop');if(!top||top.querySelector('.pcHeroes'))return;
